@@ -8,6 +8,8 @@ on:
 jobs:
   build:
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
 
     steps:
     - name: Checkout Code
@@ -16,12 +18,11 @@ jobs:
     - name: Unzip Project File
       run: |
         unzip nadiel-chess-overlay.zip -d .
-        # Kalau zip-nya bikin folder di dalem, kita pindahin ke luar
         if [ -d "nadiel-chess-overlay" ]; then
           cp -r nadiel-chess-overlay/* .
           cp -r nadiel-chess-overlay/.* . 2>/dev/null || true
         fi
-        ls -la # Nampilin isi folder biar kita bisa cek
+        ls -la
 
     - name: Set up JDK 17
       uses: actions/setup-java@v4
@@ -35,15 +36,6 @@ jobs:
     - name: Grant execute permission for gradlew
       run: chmod +x gradlew
 
-    - name: Build Debug APK
-      run: ./gradlew assembleDebug
-
-    - name: Upload APK Artifact
-      uses: actions/upload-artifact@v4
-      with:
-        name: NadielChess-APK
-        path: app/build/outputs/apk/debug/app-debug.apk
-    
     - name: Build Debug APK
       run: ./gradlew assembleDebug
 
