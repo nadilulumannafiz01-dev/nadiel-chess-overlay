@@ -1,0 +1,65 @@
+name: Build APK
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Buka zip
+        run: unzip -o nadiel-chess-overlay-fixed.zip -d src
+
+      - name: Unduh Stockfish terbaru (Android arm64)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -e
+          mkdir -p sf
+          gh release download --repo official-stockfish/Stockfish --pattern 'stockfish-android-arm64*' --dir sf \
+            || gh release download --repo official-stockfish/Stockfish --pattern 'stockfish-android-armv8*' --dir sf
+          cd sf
+          ls -la
+          shopt -s nullglob
+          for f in *.tar.gz; do tar xzf "$f"; done
+          for f in *.tar; do tar xf "$f"; done
+          BIN=""
+          for f in $(find . -type f); do
+            if head -c 4 "$f" | grep -aq ELF; then BIN="$f"; break; fi
+          done
+          if [ -z "$BIN" ]; then echo "Binary Stockfish tidak ditemukan"; exit 1; fi
+          DEST=../src/nadiel-chess-overlay/app/src/main/jniLibs/arm64-v8a
+          mkdir -p "$DEST"
+          cp "$BIN" "$DEST/libstockfish.so"
+          ls -la "$DEST"
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: 8.7
+
+      - name: Build
+        working-directory: src/nadiel-chess-overlay
+        run: gradle assembleDebug --no-daemon
+
+      - name: Siapkan APK
+        run: |
+          cp src/nadiel-chess-overlay/app/build/outputs/apk/debug/app-debug.apk nadiel-chess-overlay.apk
+          ls -la nadiel-chess-overlay.apk
+
+      - name: Rilis ke GitHub Releases
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "v1.${{ github.run_number }}" nadiel-chess-overlay.apk \
+            --title "Nadiel Chess Overlay build ${{ github.run_number }}" \
+            --notes "APK otomatis dari commit ${{ github.sha }}"
+          
