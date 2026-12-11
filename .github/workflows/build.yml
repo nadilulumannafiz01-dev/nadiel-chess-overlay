@@ -11,8 +11,29 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Buka zip
-        run: unzip -o nadiel-chess-overlay-fixed.zip -d src
+      - name: Siapkan source (buka zip otomatis)
+        run: |
+          set -e
+          echo "Isi repo:"; ls -la
+          ZIP=$(find . -maxdepth 3 -iname '*.zip' -not -path './.git/*' -not -path './src/*' -printf '%T@ %p\n' | sort -n | tail -n 1 | cut -d' ' -f2-)
+          if [ -n "$ZIP" ]; then
+            echo "Pakai zip: $ZIP"
+            ls -la "$ZIP"
+            mkdir -p src
+            if ! unzip -o -q "$ZIP" -d src; then
+              echo "unzip gagal, coba lewat python"
+              python3 -c "import zipfile,sys; zipfile.ZipFile(sys.argv[1]).extractall('src')" "$ZIP" \
+                || { echo "ZIP RUSAK atau tidak lengkap. Unggah ulang file zip ke repo."; exit 1; }
+            fi
+          else
+            echo "Tidak ada file zip, pakai source yang sudah ada di repo"
+          fi
+          SG=$(find src -name settings.gradle 2>/dev/null | head -n 1)
+          if [ -z "$SG" ]; then SG=$(find . -name settings.gradle -not -path './.git/*' | head -n 1); fi
+          if [ -z "$SG" ]; then echo "settings.gradle tidak ditemukan. Isi zip salah."; find . -not -path './.git/*' | head -50; exit 1; fi
+          PROJ=$(realpath "$(dirname "$SG")")
+          echo "Folder proyek: $PROJ"
+          echo "PROJ=$PROJ" >> "$GITHUB_ENV"
 
       - name: Unduh Stockfish terbaru (Android arm64)
         env:
@@ -32,7 +53,7 @@ jobs:
             if head -c 4 "$f" | grep -aq ELF; then BIN="$f"; break; fi
           done
           if [ -z "$BIN" ]; then echo "Binary Stockfish tidak ditemukan"; exit 1; fi
-          DEST=../src/nadiel-chess-overlay/app/src/main/jniLibs/arm64-v8a
+          DEST="$PROJ/app/src/main/jniLibs/arm64-v8a"
           mkdir -p "$DEST"
           cp "$BIN" "$DEST/libstockfish.so"
           ls -la "$DEST"
@@ -47,12 +68,13 @@ jobs:
           gradle-version: 8.7
 
       - name: Build
-        working-directory: src/nadiel-chess-overlay
-        run: gradle assembleDebug --no-daemon
+        run: |
+          cd "$PROJ"
+          gradle assembleDebug --no-daemon
 
       - name: Siapkan APK
         run: |
-          cp src/nadiel-chess-overlay/app/build/outputs/apk/debug/app-debug.apk nadiel-chess-overlay.apk
+          cp "$PROJ/app/build/outputs/apk/debug/app-debug.apk" nadiel-chess-overlay.apk
           ls -la nadiel-chess-overlay.apk
 
       - name: Rilis ke GitHub Releases
@@ -62,4 +84,4 @@ jobs:
           gh release create "v1.${{ github.run_number }}" nadiel-chess-overlay.apk \
             --title "Nadiel Chess Overlay build ${{ github.run_number }}" \
             --notes "APK otomatis dari commit ${{ github.sha }}"
-          
+            
