@@ -15,21 +15,22 @@ jobs:
 
     - name: Unzip Project File
       run: |
-        # Ekstrak zip ke folder saat ini
         unzip nadiel-chess-overlay.zip -d .
-        
-        # Pindahkan file gradlew dan gradle ke root jika zip-nya bikin folder baru
+        # Kalau zip-nya bikin folder di dalem, kita pindahin ke luar
         if [ -d "nadiel-chess-overlay" ]; then
           cp -r nadiel-chess-overlay/* .
           cp -r nadiel-chess-overlay/.* . 2>/dev/null || true
         fi
+        ls -la # Nampilin isi folder biar kita bisa cek
 
     - name: Set up JDK 17
       uses: actions/setup-java@v4
       with:
         java-version: '17'
         distribution: 'temurin'
-        cache: gradle
+
+    - name: Generate Gradle Wrapper
+      run: gradle wrapper
 
     - name: Grant execute permission for gradlew
       run: chmod +x gradlew
