@@ -21,7 +21,7 @@ jobs:
         run: |
           TARGET=$(find extracted -name MainActivity.kt | head -1)
           echo "Replacing: $TARGET"
-          cp MainActivity.kt "$TARGET"
+                    cp "$(find . -maxdepth 1 -iname 'mainactivity.kt' | head -1)" "$TARGET"
       - name: Fix duplicate Kotlin classes
         run: |
           APP=$(find extracted -path '*/app/build.gradle' | head -1)
