@@ -13,20 +13,8 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y p7zip-full
-          ARCHIVE=$(ls nadiel-chess-overlay.7z nadiel-chess-overlay.zip 2>/dev/null | head -1)
-          echo "Archive: $ARCHIVE"
-          7z x -y "$ARCHIVE" -oextracted
+          7z x -y nadiel-chess-overlay.zip -oextracted
           find extracted -type f
-      - name: Use diagnostic MainActivity
-        run: |
-          TARGET=$(find extracted -name MainActivity.kt | head -1)
-          echo "Replacing: $TARGET"
-                    cp "$(find . -maxdepth 1 -iname 'mainactivity.kt' | head -1)" "$TARGET"
-      - name: Fix duplicate Kotlin classes
-        run: |
-          APP=$(find extracted -path '*/app/build.gradle' | head -1)
-          echo "Patching: $APP"
-          printf "\ndependencies {\n    implementation platform('org.jetbrains.kotlin:kotlin-bom:1.8.22')\n}\n" >> "$APP"
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -36,14 +24,12 @@ jobs:
           gradle-version: 8.7
       - name: Build
         run: |
-          DIR=$(dirname "$(find extracted -name 'settings.gradle*' | head -1)")
-          echo "Project dir: $DIR"
-          cd "$DIR"
+          cd extracted/nadiel-chess-overlay
           gradle assembleDebug --no-daemon
       - name: Collect APK
         run: |
           mkdir -p out
-          cp "$(find extracted -name app-debug.apk | head -1)" out/
+          cp extracted/nadiel-chess-overlay/app/build/outputs/apk/debug/app-debug.apk out/
       - uses: softprops/action-gh-release@v2
         with:
           tag_name: v${{ github.run_number }}
