@@ -46,7 +46,7 @@ class MainActivity : Activity() {
         }
         setContentView(wv)
         webView = wv
-        if (saved == null) wv.loadUrl("https://lichess.org/") else wv.restoreState(saved)
+        if (saved == null) wv.loadUrl("https://www.chess.com/login_and_go.") else wv.restoreState(saved)
     }
 
     private fun showText(msg: String) {
