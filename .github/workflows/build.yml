@@ -17,6 +17,11 @@ jobs:
           echo "Archive: $ARCHIVE"
           7z x -y "$ARCHIVE" -oextracted
           find extracted -type f
+      - name: Use diagnostic MainActivity
+        run: |
+          TARGET=$(find extracted -name MainActivity.kt | head -1)
+          echo "Replacing: $TARGET"
+          cp MainActivity.kt "$TARGET"
       - name: Fix duplicate Kotlin classes
         run: |
           APP=$(find extracted -path '*/app/build.gradle' | head -1)
