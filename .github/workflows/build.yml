@@ -43,3 +43,19 @@ jobs:
       with:
         name: NadielChess-APK
         path: app/build/outputs/apk/debug/app-debug.apk
+    
+    - name: Build Debug APK
+      run: ./gradlew assembleDebug
+
+    - name: Upload APK Artifact
+      uses: actions/upload-artifact@v4
+      with:
+        name: NadielChess-APK
+        path: app/build/outputs/apk/debug/app-debug.apk
+
+    - name: Create Release
+      uses: softprops/action-gh-release@v2
+      with:
+        files: app/build/outputs/apk/debug/app-debug.apk
+        tag_name: v1.0.${{ github.run_number }}
+        token: ${{ secrets.GITHUB_TOKEN }}
