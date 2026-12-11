@@ -1,0 +1,25 @@
+name: Build APK
+on:
+  push:
+  workflow_dispatch:
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Extract project
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y p7zip-full
+          ARCHIVE=$(ls nadiel-chess-overlay.7z nadiel-chess-overlay.zip 2>/dev/null | head -1)
+          echo "Archive: $ARCHIVE"
+          7z x -y "$ARCHIVE" -oextracted
+          find extracted -type f
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - uses: gradle/actions/setup-gradle@v3
