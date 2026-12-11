@@ -1,63 +1,44 @@
-name: Build APK
+name: Build Nadiel Chess
+
 on:
   push:
+    branches: [ "main", "master" ]
   workflow_dispatch:
-permissions:
-  contents: write
+
 jobs:
   build:
     runs-on: ubuntu-latest
+
     steps:
-      - uses: actions/checkout@v4
-      - name: Extract project
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y p7zip-full imagemagick
-          7z x -y nadiel-chess-overlay.zip -oextracted
-          find extracted -type f
-      - name: Add Stockfish engine
-        run: |
-          mkdir -p sf
-          curl -fsSL --retry 3 -o sf/sf.tar https://github.com/official-stockfish/Stockfish/releases/download/sf_17/stockfish-android-armv8.tar || echo "download gagal"
-          tar -xf sf/sf.tar -C sf || true
-          EXE=$(find sf -type f -name 'stockfish-android-armv8' | head -1)
-          if [ -z "$EXE" ]; then EXE=$(find sf -type f -name 'stockfish*' ! -name '*.tar' ! -name '*.txt' ! -name '*.md' | head -1); fi
-          echo "Engine: $EXE"
-          if [ -n "$EXE" ]; then
-            D=extracted/nadiel-chess-overlay/app/src/main/jniLibs/arm64-v8a
-            mkdir -p $D
-            cp "$EXE" $D/libstockfish.so
-            ls -l $D
-          fi
-      - name: Apply custom logo
-        run: |
-          LOGO=$(ls logo.* 2>/dev/null | head -1)
-          echo "Logo: $LOGO"
-          if [ -n "$LOGO" ]; then
-            RES=extracted/nadiel-chess-overlay/app/src/main/res
-            for pair in mdpi:48 hdpi:72 xhdpi:96 xxhdpi:144 xxxhdpi:192; do
-              d=${pair%%:*}; s=${pair##*:}
-              mkdir -p $RES/mipmap-$d
-              convert "$LOGO" -resize "${s}x${s}^" -gravity center -extent "${s}x${s}" $RES/mipmap-$d/ic_launcher.png
-            done
-          fi
-      - uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: 17
-      - uses: gradle/actions/setup-gradle@v3
-        with:
-          gradle-version: 8.7
-      - name: Build
-        run: |
-          cd extracted/nadiel-chess-overlay
-          gradle assembleDebug --no-daemon
-      - name: Collect APK
-        run: |
-          mkdir -p out
-          cp extracted/nadiel-chess-overlay/app/build/outputs/apk/debug/app-debug.apk out/
-      - uses: softprops/action-gh-release@v2
-        with:
-          tag_name: v${{ github.run_number }}
-          name: APK build ${{ github.run_number }}
-          files: out/app-debug.apk
+    - name: Checkout Code
+      uses: actions/checkout@v4
+
+    - name: Unzip Project File
+      run: |
+        # Ekstrak zip ke folder saat ini
+        unzip nadiel-chess-overlay.zip -d .
+        
+        # Pindahkan file gradlew dan gradle ke root jika zip-nya bikin folder baru
+        if [ -d "nadiel-chess-overlay" ]; then
+          cp -r nadiel-chess-overlay/* .
+          cp -r nadiel-chess-overlay/.* . 2>/dev/null || true
+        fi
+
+    - name: Set up JDK 17
+      uses: actions/setup-java@v4
+      with:
+        java-version: '17'
+        distribution: 'temurin'
+        cache: gradle
+
+    - name: Grant execute permission for gradlew
+      run: chmod +x gradlew
+
+    - name: Build Debug APK
+      run: ./gradlew assembleDebug
+
+    - name: Upload APK Artifact
+      uses: actions/upload-artifact@v4
+      with:
+        name: NadielChess-APK
+        path: app/build/outputs/apk/debug/app-debug.apk
