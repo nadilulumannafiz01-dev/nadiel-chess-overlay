@@ -12,9 +12,21 @@ jobs:
       - name: Extract project
         run: |
           sudo apt-get update
-          sudo apt-get install -y p7zip-full
+          sudo apt-get install -y p7zip-full imagemagick
           7z x -y nadiel-chess-overlay.zip -oextracted
           find extracted -type f
+      - name: Apply custom logo
+        run: |
+          LOGO=$(ls logo.* 2>/dev/null | head -1)
+          echo "Logo: $LOGO"
+          if [ -n "$LOGO" ]; then
+            RES=extracted/nadiel-chess-overlay/app/src/main/res
+            for pair in mdpi:48 hdpi:72 xhdpi:96 xxhdpi:144 xxxhdpi:192; do
+              d=${pair%%:*}; s=${pair##*:}
+              mkdir -p $RES/mipmap-$d
+              convert "$LOGO" -resize "${s}x${s}^" -gravity center -extent "${s}x${s}" $RES/mipmap-$d/ic_launcher.png
+            done
+          fi
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
