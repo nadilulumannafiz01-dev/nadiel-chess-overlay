@@ -77,6 +77,17 @@ jobs:
           cp "$PROJ/app/build/outputs/apk/debug/app-debug.apk" nadiel-chess-overlay.apk
           ls -la nadiel-chess-overlay.apk
 
+      - name: Diagnosa APK
+        run: |
+          BT=$(ls -d $ANDROID_HOME/build-tools/* | sort -V | tail -n 1)
+          echo "build-tools: $BT"
+          echo "== badging (package, sdk, native-code, testOnly) =="
+          $BT/aapt2 dump badging nadiel-chess-overlay.apk | grep -E "^package|sdkVersion|native-code|testOnly" || true
+          echo "== tanda tangan =="
+          $BT/apksigner verify -v --print-certs nadiel-chess-overlay.apk || true
+          echo "== library native di dalam APK =="
+          unzip -l nadiel-chess-overlay.apk | grep -E "\.so$" || true
+
       - name: Rilis ke GitHub Releases
         env:
           GH_TOKEN: ${{ github.token }}
