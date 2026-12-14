@@ -46,29 +46,6 @@ jobs:
           echo "Folder proyek: $PROJ"
           echo "PROJ=$PROJ" >> "$GITHUB_ENV"
 
-      - name: Unduh Stockfish terbaru (Android arm64)
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -e
-          mkdir -p sf
-          gh release download --repo official-stockfish/Stockfish --pattern 'stockfish-android-arm64*' --dir sf \
-            || gh release download --repo official-stockfish/Stockfish --pattern 'stockfish-android-armv8*' --dir sf
-          cd sf
-          ls -la
-          shopt -s nullglob
-          for f in *.tar.gz; do tar xzf "$f"; done
-          for f in *.tar; do tar xf "$f"; done
-          BIN=""
-          for f in $(find . -type f); do
-            if head -c 4 "$f" | grep -aq ELF; then BIN="$f"; break; fi
-          done
-          if [ -z "$BIN" ]; then echo "Binary Stockfish tidak ditemukan"; exit 1; fi
-          DEST="$PROJ/app/src/main/jniLibs/arm64-v8a"
-          mkdir -p "$DEST"
-          cp "$BIN" "$DEST/libstockfish.so"
-          ls -la "$DEST"
-
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -81,7 +58,7 @@ jobs:
       - name: Build
         run: |
           cd "$PROJ"
-          gradle assembleDebug --no-daemon
+          gradle assembleDebug --no-daemon --stacktrace
 
       - name: Siapkan APK
         run: |
