@@ -21,11 +21,14 @@ jobs:
       - name: Install dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y git cmake ninja-build python3 make unzip
+          sudo apt-get install -y \
+            git cmake ninja-build python3 make unzip
 
       - name: Locate and extract extension ZIP
+        shell: bash
         run: |
-          set -e
+          set -euo pipefail
+
           mkdir -p _extension
 
           ZIP=$(find . -maxdepth 3 -type f \
@@ -33,7 +36,7 @@ jobs:
             -not -path './.git/*' | head -n 1)
 
           if [ -z "$ZIP" ]; then
-            echo "Extension ZIP tidak ditemukan"
+            echo "::error::Extension ZIP tidak ditemukan"
             exit 1
           fi
 
@@ -44,38 +47,89 @@ jobs:
             -name build_wasm.sh | head -n 1)
 
           if [ -z "$SCRIPT" ]; then
-            echo "build_wasm.sh tidak ditemukan"
-            find _extension -maxdepth 5 -type f | head -100
+            echo "::error::build_wasm.sh tidak ditemukan"
+            find _extension -maxdepth 6 -type f
             exit 1
           fi
 
           echo "BUILD_SCRIPT=$SCRIPT" >> "$GITHUB_ENV"
+          echo "Build script: $SCRIPT"
 
       - name: Install Emscripten
+        shell: bash
         run: |
-          git clone https://github.com/emscripten-core/emsdk.git
+          set -euo pipefail
+
+          git clone --depth 1 \
+            https://github.com/emscripten-core/emsdk.git
+
           cd emsdk
           ./emsdk install latest
           ./emsdk activate latest
+
           source ./emsdk_env.sh
           emcc -v
 
-      - name: Build NexHuman WASM
+      - name: Patch missing cstdlib header
+        shell: bash
         run: |
+          set -euo pipefail
+
+          SEARCH=$(find _extension -type f \
+            -path '*/nexhuman/search.cpp' | head -n 1)
+
+          if [ -z "$SEARCH" ]; then
+            echo "::error::nexhuman/search.cpp tidak ditemukan"
+            exit 1
+          fi
+
+          if ! grep -q '#include <cstdlib>' "$SEARCH"; then
+            sed -i '1i#include <cstdlib>' "$SEARCH"
+          fi
+
+          echo "Header cstdlib:"
+          grep -n '#include <cstdlib>' "$SEARCH"
+
+      - name: Build NexHuman WASM
+        shell: bash
+        run: |
+          set -euo pipefail
+
           source emsdk/emsdk_env.sh
+
           bash "$BUILD_SCRIPT"
 
       - name: Verify WASM output
+        shell: bash
         run: |
+          set -euo pipefail
+
+          echo "Mencari hasil build..."
+
           find _extension -type f \
             \( -name '*.wasm' -o -name '*.js' \) -ls
 
-          WASM=$(find _extension -name '*.wasm' -type f | head -n 1)
+          WASM=$(find _extension -type f \
+            -name '*.wasm' | head -n 1)
+
+          JS=$(find _extension -type f \
+            -name '*.js' | head -n 1)
 
           if [ -z "$WASM" ]; then
-            echo "File WASM tidak berhasil dibuat"
+            echo "::error::File WASM tidak dihasilkan"
             exit 1
           fi
+
+          if [ -z "$JS" ]; then
+            echo "::error::JavaScript loader tidak ditemukan"
+            exit 1
+          fi
+
+          test -s "$WASM"
+          test -s "$JS"
+
+          echo "WASM: $WASM"
+          echo "JS: $JS"
 
       - name: Upload WASM artifacts
         uses: actions/upload-artifact@v4
