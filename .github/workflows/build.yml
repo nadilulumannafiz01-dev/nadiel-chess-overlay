@@ -1,90 +1,84 @@
-name: Build APK
+
+name: Build NEXCHESS WebAssembly
+
 on:
   workflow_dispatch:
   push:
     branches: [main]
+    paths:
+      - 'NEXCHESS-Android-plus-ChessCom-Extension-Repository.zip'
+      - '.github/workflows/build-wasm.yml'
+
 permissions:
-  contents: write
+  contents: read
+
 jobs:
-  build:
+  build-wasm:
     runs-on: ubuntu-latest
+
     steps:
-      - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
+      - name: Checkout repository
+        uses: actions/checkout@v4
 
-      - name: Siapkan source (buka zip otomatis)
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            git cmake ninja-build python3 \
+            make unzip
+
+      - name: Extract NEXCHESS source
         run: |
           set -e
-          echo "Isi repo:"; ls -la
-          # Pilih zip dengan waktu COMMIT terbaru (bukan mtime file: setelah checkout semua file mtime-nya sama,
-          # sehingga zip lama bisa ikut terbangun dan APK-nya "paket tidak valid" / tidak mau menimpa).
-          ZIP=""; BEST=0
-          while IFS= read -r f; do
-            T=$(git log -1 --format=%ct -- "$f" 2>/dev/null || echo 0)
-            [ -z "$T" ] && T=0
-            echo "  zip: $f  (commit $T)"
-            if [ "$T" -ge "$BEST" ]; then BEST=$T; ZIP="$f"; fi
-          done < <(find . -maxdepth 3 -iname '*.zip' -not -path './.git/*' -not -path './_proj/*')
-          rm -rf _proj
-          if [ -n "$ZIP" ]; then
-            echo "Pakai zip: $ZIP"
-            ls -la "$ZIP"
-            mkdir -p _proj
-            if ! unzip -o -q "$ZIP" -d _proj; then
-              echo "unzip gagal, coba lewat python"
-              python3 -c "import zipfile,sys; zipfile.ZipFile(sys.argv[1]).extractall('_proj')" "$ZIP" \
-                || { echo "ZIP RUSAK atau tidak lengkap. Unggah ulang file zip ke repo."; exit 1; }
-            fi
-            SG=$(find _proj -name settings.gradle 2>/dev/null | head -n 1)
-          else
-            echo "Tidak ada file zip, pakai source yang sudah ada di repo"
-            SG=$(find . -name settings.gradle -not -path './.git/*' | head -n 1)
+          mkdir -p _extension
+          ZIP="NEXCHESS-Android-plus-ChessCom-Extension-Repository.zip"
+
+          if [ ! -f "$ZIP" ]; then
+            echo "Combined NEXCHESS ZIP not found"
+            exit 1
           fi
-          if [ -z "$SG" ]; then echo "settings.gradle tidak ditemukan. Isi zip salah."; find . -not -path './.git/*' | head -50; exit 1; fi
-          PROJ=$(realpath "$(dirname "$SG")")
-          echo "Folder proyek: $PROJ"
-          echo "PROJ=$PROJ" >> "$GITHUB_ENV"
 
-      - uses: actions/setup-java@v4
+          unzip -q "$ZIP" -d _extension
+
+          SCRIPT=$(find _extension \
+            -name build_wasm.sh -type f | head -n 1)
+
+          if [ -z "$SCRIPT" ]; then
+            echo "build_wasm.sh not found"
+            find _extension -maxdepth 5 -type f | head -100
+            exit 1
+          fi
+
+          echo "BUILD_SCRIPT=$SCRIPT" >> "$GITHUB_ENV"
+          echo "Found: $SCRIPT"
+
+      - name: Install Emscripten
+        run: |
+          git clone https://github.com/emscripten-core/emsdk.git
+          cd emsdk
+          ./emsdk install latest
+          ./emsdk activate latest
+          echo "$GITHUB_WORKSPACE/emsdk" >> "$GITHUB_PATH"
+          echo "$GITHUB_WORKSPACE/emsdk/upstream/emscripten" >> "$GITHUB_PATH"
+
+      - name: Build NexHuman WASM
+        run: |
+          source emsdk/emsdk_env.sh
+          bash "$BUILD_SCRIPT"
+
+      - name: Locate WASM output
+        run: |
+          find _extension -type f \
+            \( -name '*.wasm' -o -name '*.js' \) \
+            -print
+
+      - name: Upload WASM artifacts
+        uses: actions/upload-artifact@v4
         with:
-          distribution: temurin
-          java-version: 17
-
-      - uses: gradle/actions/setup-gradle@v4
-        with:
-          gradle-version: 8.7
-
-      - name: Build
-        run: |
-          cd "$PROJ"
-          gradle assembleDebug --no-daemon --stacktrace
-
-      - name: Siapkan APK
-        run: |
-          cp "$PROJ/app/build/outputs/apk/debug/app-debug.apk" nadiel-chess-overlay.apk
-          ls -la nadiel-chess-overlay.apk
-
-      - name: Diagnosa APK
-        run: |
-          set -e
-          BT=$(ls -d $ANDROID_HOME/build-tools/* | sort -V | tail -n 1)
-          echo "build-tools: $BT"
-          echo "== badging (package, versionCode, sdk, native-code, testOnly) =="
-          $BT/aapt2 dump badging nadiel-chess-overlay.apk | grep -E "^package|sdkVersion|native-code|testOnly" || true
-          echo "== tanda tangan =="
-          # Gagal di sini = APK tidak valid, jangan dirilis
-          $BT/apksigner verify -v --print-certs nadiel-chess-overlay.apk
-          echo "== library native di dalam APK =="
-          unzip -l nadiel-chess-overlay.apk | grep -E "\.so$" || true
-          echo "== zip utuh? =="
-          unzip -tq nadiel-chess-overlay.apk
-
-      - name: Rilis ke GitHub Releases
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          gh release create "v1.${{ github.run_number }}" nadiel-chess-overlay.apk \
-            --title "Nadiel Chess Overlay build ${{ github.run_number }}" \
-            --notes "APK otomatis dari commit ${{ github.sha }}"
-            
+          name: NEXCHESS-NexHuman-WASM
+          path: |
+            _extension/**/*.wasm
+            _extension/**/*.js
+          if-no-files-found: error
+          retention-days: 14
+          
