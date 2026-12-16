@@ -20,7 +20,8 @@ jobs:
         run: |
           set -e
           echo "Isi repo:"; ls -la
-          # Pilih zip dengan waktu COMMIT terbaru (bukan mtime file: setelah checkout semua file mtime-nya sama,
+          # Hanya zip yang namanya mengandung "Android" (zip extension diabaikan).
+          # Kalau ada beberapa, pilih yang waktu COMMIT-nya terbaru (bukan mtime file: setelah checkout semua file mtime-nya sama,
           # sehingga zip lama bisa ikut terbangun dan APK-nya "paket tidak valid" / tidak mau menimpa).
           ZIP=""; BEST=0
           while IFS= read -r f; do
@@ -28,7 +29,7 @@ jobs:
             [ -z "$T" ] && T=0
             echo "  zip: $f  (commit $T)"
             if [ "$T" -ge "$BEST" ]; then BEST=$T; ZIP="$f"; fi
-          done < <(find . -maxdepth 3 -iname '*.zip' -not -path './.git/*' -not -path './_proj/*')
+          done < <(find . -maxdepth 3 -iname '*android*.zip' -not -path './.git/*' -not -path './_proj/*')
           rm -rf _proj
           if [ -n "$ZIP" ]; then
             echo "Pakai zip: $ZIP"
@@ -40,6 +41,8 @@ jobs:
                 || { echo "ZIP RUSAK atau tidak lengkap. Unggah ulang file zip ke repo."; exit 1; }
             fi
             SG=$(find _proj -name settings.gradle 2>/dev/null | head -n 1)
+          elif [ -n "$(find . -maxdepth 3 -iname '*.zip' -not -path './.git/*')" ]; then
+            echo "Ada zip, tapi tidak ada yang namanya mengandung 'Android'."; exit 1
           else
             echo "Tidak ada file zip, pakai source yang sudah ada di repo"
             SG=$(find . -name settings.gradle -not -path './.git/*' | head -n 1)
