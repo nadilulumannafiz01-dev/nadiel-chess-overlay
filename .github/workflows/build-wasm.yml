@@ -1,4 +1,3 @@
-
 name: Build NEXCHESS WebAssembly
 
 on: [workflow_dispatch, push]
@@ -24,75 +23,36 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p _extension
-
-          ZIP=$(find . -maxdepth 3 -type f \
-            -iname '*ChessCom*Extension*.zip' \
-            -not -path './.git/*' | head -n 1)
-
+          ZIP=$(find . -maxdepth 3 -type f -iname '*ChessCom*Extension*.zip' -not -path './.git/*' -print -quit)
           if [ -z "$ZIP" ]; then
             echo "Extension ZIP tidak ditemukan"
             exit 1
           fi
-
-          echo "ZIP: $ZIP"
           unzip -q "$ZIP" -d _extension
-
-          SCRIPT=$(find _extension -type f \
-            -name build_wasm.sh | head -n 1)
-
+          SCRIPT=$(find _extension -type f -name build_wasm.sh -print -quit)
           if [ -z "$SCRIPT" ]; then
             echo "build_wasm.sh tidak ditemukan"
             exit 1
           fi
-
           echo "BUILD_SCRIPT=$SCRIPT" >> "$GITHUB_ENV"
 
       - name: Patch NexHuman source
         shell: bash
         run: |
           set -euo pipefail
-
-          SEARCH=$(find _extension -type f \
-            -path '*/nexhuman/search.cpp' | head -n 1)
-
+          SEARCH=$(find _extension -type f -path '*/nexhuman/search.cpp' -print -quit)
           if [ -z "$SEARCH" ]; then
             echo "search.cpp tidak ditemukan"
             exit 1
           fi
-
-          python3 - "$SEARCH" <<'PY'
-          import pathlib
-          import sys
-
-          p = pathlib.Path(sys.argv[1])
-          s = p.read_text()
-
-          old = "std::abs(best)"
-          new = "(best < 0 ? -best : best)"
-
-          count = s.count(old)
-
-          if count != 2:
-              raise SystemExit(
-                  f"Expected 2 matches, found {count}"
-              )
-
-          p.write_text(s.replace(old, new))
-
-          if old in p.read_text():
-              raise SystemExit("Patch gagal")
-
-          print("PATCH BERHASIL:", count)
-          PY
-
-          grep -n 'MATE_BOUND' "$SEARCH"
+          sed -i '1i #include <cstdlib>' "$SEARCH"
+          head -n 5 "$SEARCH"
 
       - name: Install Emscripten
         shell: bash
         run: |
           set -euo pipefail
-          git clone --depth 1 \
-            https://github.com/emscripten-core/emsdk.git
+          git clone --depth 1 https://github.com/emscripten-core/emsdk.git
           cd emsdk
           ./emsdk install latest
           ./emsdk activate latest
@@ -100,42 +60,29 @@ jobs:
       - name: Build NexHuman WASM
         shell: bash
         run: |
-          set -euo pipefail
+          set -eo pipefail
           source emsdk/emsdk_env.sh
-
-          SEARCH=$(find _extension -type f \
-            -path '*/nexhuman/search.cpp' | head -n 1)
-
-          if grep -q 'std::abs(best)' "$SEARCH"; then
-            echo "Patch belum diterapkan"
-            exit 1
-          fi
-
-          bash "$BUILD_SCRIPT"
+          touch "$RUNNER_TEMP/mulai"
+          cd "$(dirname "$BUILD_SCRIPT")"
+          bash "./$(basename "$BUILD_SCRIPT")"
 
       - name: Verify output
         shell: bash
         run: |
           set -euo pipefail
+          find _extension -type f \( -name '*.wasm' -o -name '*.js' \) -newer "$RUNNER_TEMP/mulai" -ls
+          WASM=$(find _extension -type f -name '*.wasm' -newer "$RUNNER_TEMP/mulai" -size +0 -print -quit)
+          if [ -z "$WASM" ]; then
+            echo "WASM baru tidak dihasilkan"
+            exit 1
+          fi
 
-          find _extension -type f \
-            \( -name '*.wasm' -o -name '*.js' \) -ls
-
-          WASM=$(find _extension -name '*.wasm' -type f | head -n 1)
-          JS=$(find _extension -name '*.js' -type f | head -n 1)
-
-          test -n "$WASM"
-          test -n "$JS"
-          test -s "$WASM"
-          test -s "$JS"
-
-      - name: Upload WASM artifacts
+      - name: Upload extension
         uses: actions/upload-artifact@v4
         with:
           name: NEXCHESS-NexHuman-WASM
           path: |
-            _extension/**/*.wasm
-            _extension/**/*.js
+            _extension/
+            !_extension/**/wasm-build/**
           if-no-files-found: error
           retention-days: 14
-          
