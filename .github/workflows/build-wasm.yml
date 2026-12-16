@@ -5,8 +5,8 @@ on:
   workflow_dispatch:
   push:
     paths:
-      - 'browser-extension/**'
-      - 'NEXCHESS-Repository/browser-extension/**'
+      - '*.zip'
+      - '**/*.zip'
       - '.github/workflows/build-wasm.yml'
 
 permissions:
@@ -20,44 +20,50 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Locate and verify NexHuman WASM
+      - name: Extract NEXCHESS Extension ZIP
         shell: bash
         run: |
           set -euo pipefail
 
-          EXT=""
+          mkdir -p _extension
 
-          for DIR in browser-extension NEXCHESS-Repository/browser-extension; do
-            if [ -d "$DIR" ]; then
-              EXT="$DIR"
-              break
-            fi
-          done
+          ZIP=$(find . -maxdepth 3 -type f \
+            -iname 'NEXCHESS-NexHuman-Extension-Platform-Updated.zip' \
+            -not -path './.git/*' \
+            -print -quit)
 
-          if [ -z "$EXT" ]; then
-            echo "::error::Folder browser-extension tidak ditemukan"
+          if [ -z "$ZIP" ]; then
+            echo "::error::NEXCHESS Extension ZIP tidak ditemukan"
+            echo "File ZIP yang tersedia:"
+            find . -maxdepth 3 -type f -iname '*.zip'
             exit 1
           fi
 
-          echo "Extension directory: $EXT"
+          echo "ZIP ditemukan: $ZIP"
+          unzip -q "$ZIP" -d _extension
 
-          WASM="$EXT/wasm-build/nexhuman.wasm"
-          JS="$EXT/wasm-build/nexhuman.js"
+          echo "Isi ZIP:"
+          find _extension -maxdepth 5 -type f | head -100
 
-          if [ ! -s "$WASM" ]; then
-            WASM="$EXT/nexhuman.wasm"
-          fi
+      - name: Locate NexHuman WASM
+        shell: bash
+        run: |
+          set -euo pipefail
 
-          if [ ! -s "$JS" ]; then
-            JS="$EXT/nexhuman.js"
-          fi
+          WASM=$(find _extension -type f \
+            -name 'nexhuman.wasm' -size +0 \
+            -print -quit)
 
-          if [ ! -s "$WASM" ]; then
+          JS=$(find _extension -type f \
+            -name 'nexhuman.js' -size +0 \
+            -print -quit)
+
+          if [ -z "$WASM" ]; then
             echo "::error::nexhuman.wasm tidak ditemukan"
             exit 1
           fi
 
-          if [ ! -s "$JS" ]; then
+          if [ -z "$JS" ]; then
             echo "::error::nexhuman.js tidak ditemukan"
             exit 1
           fi
@@ -68,7 +74,6 @@ jobs:
           echo "WASM ditemukan: $WASM"
           echo "JS ditemukan: $JS"
 
-          file "$WASM"
           ls -lh "$WASM" "$JS"
 
       - name: Verify WASM magic bytes
