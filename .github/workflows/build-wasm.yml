@@ -21,9 +21,10 @@ jobs:
       - name: Install dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y git cmake ninja-build python3 make unzip
+          sudo apt-get install -y \
+            git cmake ninja-build python3 make unzip
 
-      - name: Extract extension source
+      - name: Extract NEXCHESS extension
         shell: bash
         run: |
           set -euo pipefail
@@ -35,39 +36,26 @@ jobs:
             -not -path './.git/*' | head -n 1)
 
           if [ -z "$ZIP" ]; then
-            echo "::error::Extension ZIP not found"
+            echo "::error::Extension ZIP tidak ditemukan"
+            find . -maxdepth 3 -type f
             exit 1
           fi
 
-          echo "Using ZIP: $ZIP"
+          echo "Menggunakan ZIP: $ZIP"
           unzip -q "$ZIP" -d _extension
 
           SCRIPT=$(find _extension -type f \
             -name build_wasm.sh | head -n 1)
 
           if [ -z "$SCRIPT" ]; then
-            echo "::error::build_wasm.sh not found"
+            echo "::error::build_wasm.sh tidak ditemukan"
             exit 1
           fi
 
           echo "BUILD_SCRIPT=$SCRIPT" >> "$GITHUB_ENV"
-          echo "Build script: $SCRIPT"
+          echo "Skrip build: $SCRIPT"
 
-      - name: Install Emscripten
-        shell: bash
-        run: |
-          set -euo pipefail
-
-          git clone --depth 1 \
-            https://github.com/emscripten-core/emsdk.git
-
-          cd emsdk
-          ./emsdk install latest
-          ./emsdk activate latest
-          source ./emsdk_env.sh
-          emcc -v
-
-      - name: Fix C++ integer absolute value
+      - name: Patch NexHuman search.cpp
         shell: bash
         run: |
           set -euo pipefail
@@ -76,9 +64,11 @@ jobs:
             -path '*/nexhuman/search.cpp' | head -n 1)
 
           if [ -z "$SEARCH" ]; then
-            echo "::error::search.cpp not found"
+            echo "::error::nexhuman/search.cpp tidak ditemukan"
             exit 1
           fi
+
+          echo "File: $SEARCH"
 
           python3 - "$SEARCH" <<'PY'
           import pathlib
@@ -94,29 +84,60 @@ jobs:
 
           if count != 2:
               raise SystemExit(
-                  f"Expected 2 occurrences of {old}, found {count}"
+                  f"Patch dibatalkan: ditemukan {count} pemanggilan, "
+                  "seharusnya 2. Source tidak diubah."
               )
 
           source = source.replace(old, new)
           path.write_text(source)
 
-          print(f"Patched {count} occurrences in {path}")
+          if old in path.read_text():
+              raise SystemExit("Patch gagal diverifikasi")
+
+          print(f"PATCH BERHASIL: {count} pemanggilan diperbaiki")
           PY
 
-          grep -n 'MATE_BOUND' "$SEARCH"
+          echo "Verifikasi baris 261:"
+          sed -n '255,265p' "$SEARCH"
+
+          if grep -n 'std::abs(best)' "$SEARCH"; then
+            echo "::error::std::abs(best) masih ditemukan"
+            exit 1
+          fi
+
+      - name: Install Emscripten
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          git clone --depth 1 \
+            https://github.com/emscripten-core/emsdk.git
+
+          cd emsdk
+
+          ./emsdk install latest
+          ./emsdk activate latest
+
+          source ./emsdk_env.sh
+
+          emcc -v
 
       - name: Build NexHuman WASM
         shell: bash
         run: |
           set -euo pipefail
+
           source emsdk/emsdk_env.sh
+
+          echo "Menjalankan build NexHuman..."
           bash "$BUILD_SCRIPT"
 
-      - name: Verify WASM output
+      - name: Verify build output
         shell: bash
         run: |
           set -euo pipefail
 
+          echo "Daftar hasil build:"
           find _extension -type f \
             \( -name '*.wasm' -o -name '*.js' \) -ls
 
@@ -126,20 +147,23 @@ jobs:
           JS=$(find _extension -type f \
             -name '*.js' | head -n 1)
 
-          test -n "$WASM" || {
-            echo "::error::WASM output missing"
+          if [ -z "$WASM" ]; then
+            echo "::error::File .wasm tidak ditemukan"
             exit 1
-          }
+          fi
 
-          test -n "$JS" || {
-            echo "::error::JavaScript loader missing"
+          if [ -z "$JS" ]; then
+            echo "::error::File JavaScript loader tidak ditemukan"
             exit 1
-          }
+          fi
 
           test -s "$WASM"
           test -s "$JS"
 
-      - name: Upload WASM artifacts
+          echo "WASM berhasil dibuat: $WASM"
+          echo "JavaScript berhasil dibuat: $JS"
+
+      - name: Upload WebAssembly artifacts
         uses: actions/upload-artifact@v4
         with:
           name: NEXCHESS-NexHuman-WASM
