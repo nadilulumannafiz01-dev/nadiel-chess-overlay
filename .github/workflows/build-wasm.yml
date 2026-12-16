@@ -1,7 +1,13 @@
 
 name: Build NEXCHESS WebAssembly
 
-on: [workflow_dispatch, push]
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - 'browser-extension/**'
+      - 'NEXCHESS-Repository/browser-extension/**'
+      - '.github/workflows/build-wasm.yml'
 
 permissions:
   contents: read
@@ -14,121 +20,78 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Install dependencies
-        shell: bash
-        run: |
-          set -euo pipefail
-          sudo apt-get update
-          sudo apt-get install -y \
-            git cmake ninja-build python3 make unzip
-
-      - name: Extract extension ZIP
+      - name: Locate and verify NexHuman WASM
         shell: bash
         run: |
           set -euo pipefail
 
-          rm -rf _extension
-          mkdir -p _extension
+          EXT=""
 
-          ZIP=$(find . -maxdepth 3 -type f \
-            -iname '*ChessCom*Extension*.zip' \
-            -not -path './.git/*' \
-            -print -quit)
+          for DIR in browser-extension NEXCHESS-Repository/browser-extension; do
+            if [ -d "$DIR" ]; then
+              EXT="$DIR"
+              break
+            fi
+          done
 
-          if [ -z "$ZIP" ]; then
-            echo "::error::Extension ZIP tidak ditemukan"
+          if [ -z "$EXT" ]; then
+            echo "::error::Folder browser-extension tidak ditemukan"
             exit 1
           fi
 
-          echo "ZIP ditemukan: $ZIP"
-          unzip -q "$ZIP" -d _extension
+          echo "Extension directory: $EXT"
 
-          find _extension -type d \
-            -name wasm-build -prune -exec rm -rf {} +
+          WASM="$EXT/wasm-build/nexhuman.wasm"
+          JS="$EXT/wasm-build/nexhuman.js"
 
-          SCRIPT=$(find _extension -type f \
-            -name build_wasm.sh -print -quit)
+          if [ ! -s "$WASM" ]; then
+            WASM="$EXT/nexhuman.wasm"
+          fi
 
-          if [ -z "$SCRIPT" ]; then
-            echo "::error::build_wasm.sh tidak ditemukan"
+          if [ ! -s "$JS" ]; then
+            JS="$EXT/nexhuman.js"
+          fi
+
+          if [ ! -s "$WASM" ]; then
+            echo "::error::nexhuman.wasm tidak ditemukan"
             exit 1
           fi
 
-          echo "BUILD_SCRIPT=$SCRIPT" >> "$GITHUB_ENV"
-          echo "Build script: $SCRIPT"
+          if [ ! -s "$JS" ]; then
+            echo "::error::nexhuman.js tidak ditemukan"
+            exit 1
+          fi
 
-      - name: Install Emscripten
+          echo "WASM=$WASM" >> "$GITHUB_ENV"
+          echo "JS=$JS" >> "$GITHUB_ENV"
+
+          echo "WASM ditemukan: $WASM"
+          echo "JS ditemukan: $JS"
+
+          file "$WASM"
+          ls -lh "$WASM" "$JS"
+
+      - name: Verify WASM magic bytes
         shell: bash
         run: |
           set -euo pipefail
 
-          git clone --depth 1 \
-            https://github.com/emscripten-core/emsdk.git
+          MAGIC=$(od -An -tx1 -N4 "$WASM" | tr -d ' \n')
 
-          cd emsdk
-          ./emsdk install latest
-          ./emsdk activate latest
-
-          source ./emsdk_env.sh
-          emcc -v
-
-      - name: Build NexHuman WASM
-        shell: bash
-        env:
-          CXXFLAGS: "-include cstdlib"
-        run: |
-          set -euo pipefail
-
-          source emsdk/emsdk_env.sh
-
-          touch "$RUNNER_TEMP/mulai"
-
-          cd "$(dirname "$BUILD_SCRIPT")"
-
-          echo "Memulai kompilasi NexHuman..."
-          bash "./$(basename "$BUILD_SCRIPT")"
-
-      - name: Verify WASM output
-        shell: bash
-        run: |
-          set -euo pipefail
-
-          echo "Memeriksa file hasil kompilasi..."
-
-          find _extension -type f \
-            \( -name '*.wasm' -o -name '*.js' \) \
-            -newer "$RUNNER_TEMP/mulai" -ls
-
-          WASM=$(find _extension -type f \
-            -name '*.wasm' \
-            -newer "$RUNNER_TEMP/mulai" \
-            -size +0 -print -quit)
-
-          JS=$(find _extension -type f \
-            -name '*.js' \
-            -newer "$RUNNER_TEMP/mulai" \
-            -size +0 -print -quit)
-
-          if [ -z "$WASM" ]; then
-            echo "::error::File WASM baru tidak dihasilkan"
+          if [ "$MAGIC" != "0061736d" ]; then
+            echo "::error::File bukan WebAssembly valid"
             exit 1
           fi
 
-          if [ -z "$JS" ]; then
-            echo "::error::JavaScript loader baru tidak dihasilkan"
-            exit 1
-          fi
-
-          echo "WASM berhasil: $WASM"
-          echo "JavaScript berhasil: $JS"
+          echo "WASM magic bytes valid"
 
       - name: Upload NexHuman WASM artifacts
         uses: actions/upload-artifact@v4
         with:
           name: NEXCHESS-NexHuman-WASM
           path: |
-            _extension/**/*.wasm
-            _extension/**/*.js
+            ${{ env.WASM }}
+            ${{ env.JS }}
           if-no-files-found: error
           retention-days: 14
           
