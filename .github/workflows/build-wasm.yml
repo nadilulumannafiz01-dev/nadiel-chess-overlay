@@ -1,22 +1,64 @@
 
-      - name: Build NexHuman WASM
+name: Build NEXCHESS WebAssembly
+
+on: [workflow_dispatch, push]
+
+permissions:
+  contents: read
+
+jobs:
+  build-wasm:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y git cmake ninja-build python3 make unzip
+
+      - name: Extract extension ZIP
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p _extension
+
+          ZIP=$(find . -maxdepth 3 -type f \
+            -iname '*ChessCom*Extension*.zip' \
+            -not -path './.git/*' | head -n 1)
+
+          if [ -z "$ZIP" ]; then
+            echo "Extension ZIP tidak ditemukan"
+            exit 1
+          fi
+
+          echo "ZIP: $ZIP"
+          unzip -q "$ZIP" -d _extension
+
+          SCRIPT=$(find _extension -type f \
+            -name build_wasm.sh | head -n 1)
+
+          if [ -z "$SCRIPT" ]; then
+            echo "build_wasm.sh tidak ditemukan"
+            exit 1
+          fi
+
+          echo "BUILD_SCRIPT=$SCRIPT" >> "$GITHUB_ENV"
+
+      - name: Patch NexHuman source
         shell: bash
         run: |
           set -euo pipefail
 
-          source emsdk/emsdk_env.sh
-
-          echo "Mencari semua search.cpp..."
-          find _extension -path '*/nexhuman/search.cpp' -type f
-
-          SEARCH=$(find _extension -path '*/nexhuman/search.cpp' -type f | head -n 1)
+          SEARCH=$(find _extension -type f \
+            -path '*/nexhuman/search.cpp' | head -n 1)
 
           if [ -z "$SEARCH" ]; then
-            echo "::error::search.cpp tidak ditemukan"
+            echo "search.cpp tidak ditemukan"
             exit 1
           fi
-
-          echo "Memperbaiki source: $SEARCH"
 
           python3 - "$SEARCH" <<'PY'
           import pathlib
@@ -30,25 +72,70 @@
 
           count = s.count(old)
 
-          if count:
-              s = s.replace(old, new)
-              p.write_text(s)
+          if count != 2:
+              raise SystemExit(
+                  f"Expected 2 matches, found {count}"
+              )
+
+          p.write_text(s.replace(old, new))
 
           if old in p.read_text():
-              raise SystemExit("ERROR: std::abs(best) masih ada")
+              raise SystemExit("Patch gagal")
 
-          print("Source siap dikompilasi.")
-          print("Jumlah penggantian:", count)
+          print("PATCH BERHASIL:", count)
           PY
 
-          echo "Verifikasi source sebelum build:"
           grep -n 'MATE_BOUND' "$SEARCH"
 
+      - name: Install Emscripten
+        shell: bash
+        run: |
+          set -euo pipefail
+          git clone --depth 1 \
+            https://github.com/emscripten-core/emsdk.git
+          cd emsdk
+          ./emsdk install latest
+          ./emsdk activate latest
+
+      - name: Build NexHuman WASM
+        shell: bash
+        run: |
+          set -euo pipefail
+          source emsdk/emsdk_env.sh
+
+          SEARCH=$(find _extension -type f \
+            -path '*/nexhuman/search.cpp' | head -n 1)
+
           if grep -q 'std::abs(best)' "$SEARCH"; then
-            echo "::error::Patch gagal"
+            echo "Patch belum diterapkan"
             exit 1
           fi
 
-          echo "Memulai kompilasi..."
           bash "$BUILD_SCRIPT"
+
+      - name: Verify output
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          find _extension -type f \
+            \( -name '*.wasm' -o -name '*.js' \) -ls
+
+          WASM=$(find _extension -name '*.wasm' -type f | head -n 1)
+          JS=$(find _extension -name '*.js' -type f | head -n 1)
+
+          test -n "$WASM"
+          test -n "$JS"
+          test -s "$WASM"
+          test -s "$JS"
+
+      - name: Upload WASM artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: NEXCHESS-NexHuman-WASM
+          path: |
+            _extension/**/*.wasm
+            _extension/**/*.js
+          if-no-files-found: error
+          retention-days: 14
           
