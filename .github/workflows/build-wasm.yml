@@ -21,10 +21,9 @@ jobs:
       - name: Install dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y \
-            git cmake ninja-build python3 make unzip
+          sudo apt-get install -y git cmake ninja-build python3 make unzip
 
-      - name: Locate and extract extension ZIP
+      - name: Extract extension source
         shell: bash
         run: |
           set -euo pipefail
@@ -36,19 +35,18 @@ jobs:
             -not -path './.git/*' | head -n 1)
 
           if [ -z "$ZIP" ]; then
-            echo "::error::Extension ZIP tidak ditemukan"
+            echo "::error::Extension ZIP not found"
             exit 1
           fi
 
-          echo "ZIP ditemukan: $ZIP"
+          echo "Using ZIP: $ZIP"
           unzip -q "$ZIP" -d _extension
 
           SCRIPT=$(find _extension -type f \
             -name build_wasm.sh | head -n 1)
 
           if [ -z "$SCRIPT" ]; then
-            echo "::error::build_wasm.sh tidak ditemukan"
-            find _extension -maxdepth 6 -type f
+            echo "::error::build_wasm.sh not found"
             exit 1
           fi
 
@@ -66,11 +64,10 @@ jobs:
           cd emsdk
           ./emsdk install latest
           ./emsdk activate latest
-
           source ./emsdk_env.sh
           emcc -v
 
-      - name: Patch missing cstdlib header
+      - name: Fix C++ integer absolute value
         shell: bash
         run: |
           set -euo pipefail
@@ -79,32 +76,46 @@ jobs:
             -path '*/nexhuman/search.cpp' | head -n 1)
 
           if [ -z "$SEARCH" ]; then
-            echo "::error::nexhuman/search.cpp tidak ditemukan"
+            echo "::error::search.cpp not found"
             exit 1
           fi
 
-          if ! grep -q '#include <cstdlib>' "$SEARCH"; then
-            sed -i '1i#include <cstdlib>' "$SEARCH"
-          fi
+          python3 - "$SEARCH" <<'PY'
+          import pathlib
+          import sys
 
-          echo "Header cstdlib:"
-          grep -n '#include <cstdlib>' "$SEARCH"
+          path = pathlib.Path(sys.argv[1])
+          source = path.read_text()
+
+          old = "std::abs(best)"
+          new = "(best < 0 ? -best : best)"
+
+          count = source.count(old)
+
+          if count != 2:
+              raise SystemExit(
+                  f"Expected 2 occurrences of {old}, found {count}"
+              )
+
+          source = source.replace(old, new)
+          path.write_text(source)
+
+          print(f"Patched {count} occurrences in {path}")
+          PY
+
+          grep -n 'MATE_BOUND' "$SEARCH"
 
       - name: Build NexHuman WASM
         shell: bash
         run: |
           set -euo pipefail
-
           source emsdk/emsdk_env.sh
-
           bash "$BUILD_SCRIPT"
 
       - name: Verify WASM output
         shell: bash
         run: |
           set -euo pipefail
-
-          echo "Mencari hasil build..."
 
           find _extension -type f \
             \( -name '*.wasm' -o -name '*.js' \) -ls
@@ -115,21 +126,18 @@ jobs:
           JS=$(find _extension -type f \
             -name '*.js' | head -n 1)
 
-          if [ -z "$WASM" ]; then
-            echo "::error::File WASM tidak dihasilkan"
+          test -n "$WASM" || {
+            echo "::error::WASM output missing"
             exit 1
-          fi
+          }
 
-          if [ -z "$JS" ]; then
-            echo "::error::JavaScript loader tidak ditemukan"
+          test -n "$JS" || {
+            echo "::error::JavaScript loader missing"
             exit 1
-          fi
+          }
 
           test -s "$WASM"
           test -s "$JS"
-
-          echo "WASM: $WASM"
-          echo "JS: $JS"
 
       - name: Upload WASM artifacts
         uses: actions/upload-artifact@v4
