@@ -1,3 +1,53 @@
+name: Build NEXCHESS WebAssembly
+
+on: [workflow_dispatch, push]
+
+permissions:
+  contents: read
+
+jobs:
+  build-wasm:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y git cmake ninja-build python3 make unzip
+
+      - name: Extract extension ZIP
+        shell: bash
+        run: |
+          set -euo pipefail
+          rm -rf _extension
+          mkdir -p _extension
+          ZIP=$(find . -maxdepth 3 -type f -iname '*ChessCom*Extension*.zip' -not -path './.git/*' -print -quit)
+          if [ -z "$ZIP" ]; then
+            echo "Extension ZIP tidak ditemukan"
+            exit 1
+          fi
+          echo "ZIP: $ZIP"
+          unzip -q "$ZIP" -d _extension
+          find _extension -type d -name wasm-build -prune -exec rm -rf {} +
+          SCRIPT=$(find _extension -type f -name build_wasm.sh -print -quit)
+          if [ -z "$SCRIPT" ]; then
+            echo "build_wasm.sh tidak ditemukan"
+            exit 1
+          fi
+          echo "BUILD_SCRIPT=$SCRIPT" >> "$GITHUB_ENV"
+
+      - name: Install Emscripten
+        shell: bash
+        run: |
+          set -euo pipefail
+          git clone --depth 1 https://github.com/emscripten-core/emsdk.git
+          cd emsdk
+          ./emsdk install latest
+          ./emsdk activate latest
+
       - name: Build NexHuman WASM
         shell: bash
         env:
@@ -8,3 +58,24 @@
           touch "$RUNNER_TEMP/mulai"
           cd "$(dirname "$BUILD_SCRIPT")"
           bash "./$(basename "$BUILD_SCRIPT")"
+
+      - name: Verify output
+        shell: bash
+        run: |
+          set -euo pipefail
+          find _extension -type f \( -name '*.wasm' -o -name '*.js' \) -newer "$RUNNER_TEMP/mulai" -ls
+          WASM=$(find _extension -type f -name '*.wasm' -newer "$RUNNER_TEMP/mulai" -size +0 -print -quit)
+          if [ -z "$WASM" ]; then
+            echo "WASM baru tidak dihasilkan"
+            exit 1
+          fi
+
+      - name: Upload extension
+        uses: actions/upload-artifact@v4
+        with:
+          name: NEXCHESS-NexHuman-WASM
+          path: |
+            _extension/
+            !_extension/**/wasm-build/**
+          if-no-files-found: error
+          retention-days: 14
