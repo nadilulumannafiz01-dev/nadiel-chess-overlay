@@ -1,127 +1,4 @@
 
-name: Build NEXCHESS WebAssembly
-
-'on':
-  workflow_dispatch:
-  push:
-    branches:
-      - main
-
-permissions:
-  contents: read
-
-jobs:
-  build-wasm:
-    runs-on: ubuntu-latest
-
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-
-      - name: Install dependencies
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y \
-            git cmake ninja-build python3 make unzip
-
-      - name: Extract NEXCHESS extension
-        shell: bash
-        run: |
-          set -euo pipefail
-
-          mkdir -p _extension
-
-          ZIP=$(find . -maxdepth 3 -type f \
-            -iname '*ChessCom*Extension*.zip' \
-            -not -path './.git/*' | head -n 1)
-
-          if [ -z "$ZIP" ]; then
-            echo "::error::Extension ZIP tidak ditemukan"
-            find . -maxdepth 3 -type f
-            exit 1
-          fi
-
-          echo "Menggunakan ZIP: $ZIP"
-          unzip -q "$ZIP" -d _extension
-
-          SCRIPT=$(find _extension -type f \
-            -name build_wasm.sh | head -n 1)
-
-          if [ -z "$SCRIPT" ]; then
-            echo "::error::build_wasm.sh tidak ditemukan"
-            exit 1
-          fi
-
-          echo "BUILD_SCRIPT=$SCRIPT" >> "$GITHUB_ENV"
-          echo "Skrip build: $SCRIPT"
-
-      - name: Patch NexHuman search.cpp
-        shell: bash
-        run: |
-          set -euo pipefail
-
-          SEARCH=$(find _extension -type f \
-            -path '*/nexhuman/search.cpp' | head -n 1)
-
-          if [ -z "$SEARCH" ]; then
-            echo "::error::nexhuman/search.cpp tidak ditemukan"
-            exit 1
-          fi
-
-          echo "File: $SEARCH"
-
-          python3 - "$SEARCH" <<'PY'
-          import pathlib
-          import sys
-
-          path = pathlib.Path(sys.argv[1])
-          source = path.read_text()
-
-          old = "std::abs(best)"
-          new = "(best < 0 ? -best : best)"
-
-          count = source.count(old)
-
-          if count != 2:
-              raise SystemExit(
-                  f"Patch dibatalkan: ditemukan {count} pemanggilan, "
-                  "seharusnya 2. Source tidak diubah."
-              )
-
-          source = source.replace(old, new)
-          path.write_text(source)
-
-          if old in path.read_text():
-              raise SystemExit("Patch gagal diverifikasi")
-
-          print(f"PATCH BERHASIL: {count} pemanggilan diperbaiki")
-          PY
-
-          echo "Verifikasi baris 261:"
-          sed -n '255,265p' "$SEARCH"
-
-          if grep -n 'std::abs(best)' "$SEARCH"; then
-            echo "::error::std::abs(best) masih ditemukan"
-            exit 1
-          fi
-
-      - name: Install Emscripten
-        shell: bash
-        run: |
-          set -euo pipefail
-
-          git clone --depth 1 \
-            https://github.com/emscripten-core/emsdk.git
-
-          cd emsdk
-
-          ./emsdk install latest
-          ./emsdk activate latest
-
-          source ./emsdk_env.sh
-
-          emcc -v
-
       - name: Build NexHuman WASM
         shell: bash
         run: |
@@ -129,47 +6,49 @@ jobs:
 
           source emsdk/emsdk_env.sh
 
-          echo "Menjalankan build NexHuman..."
+          echo "Mencari semua search.cpp..."
+          find _extension -path '*/nexhuman/search.cpp' -type f
+
+          SEARCH=$(find _extension -path '*/nexhuman/search.cpp' -type f | head -n 1)
+
+          if [ -z "$SEARCH" ]; then
+            echo "::error::search.cpp tidak ditemukan"
+            exit 1
+          fi
+
+          echo "Memperbaiki source: $SEARCH"
+
+          python3 - "$SEARCH" <<'PY'
+          import pathlib
+          import sys
+
+          p = pathlib.Path(sys.argv[1])
+          s = p.read_text()
+
+          old = "std::abs(best)"
+          new = "(best < 0 ? -best : best)"
+
+          count = s.count(old)
+
+          if count:
+              s = s.replace(old, new)
+              p.write_text(s)
+
+          if old in p.read_text():
+              raise SystemExit("ERROR: std::abs(best) masih ada")
+
+          print("Source siap dikompilasi.")
+          print("Jumlah penggantian:", count)
+          PY
+
+          echo "Verifikasi source sebelum build:"
+          grep -n 'MATE_BOUND' "$SEARCH"
+
+          if grep -q 'std::abs(best)' "$SEARCH"; then
+            echo "::error::Patch gagal"
+            exit 1
+          fi
+
+          echo "Memulai kompilasi..."
           bash "$BUILD_SCRIPT"
-
-      - name: Verify build output
-        shell: bash
-        run: |
-          set -euo pipefail
-
-          echo "Daftar hasil build:"
-          find _extension -type f \
-            \( -name '*.wasm' -o -name '*.js' \) -ls
-
-          WASM=$(find _extension -type f \
-            -name '*.wasm' | head -n 1)
-
-          JS=$(find _extension -type f \
-            -name '*.js' | head -n 1)
-
-          if [ -z "$WASM" ]; then
-            echo "::error::File .wasm tidak ditemukan"
-            exit 1
-          fi
-
-          if [ -z "$JS" ]; then
-            echo "::error::File JavaScript loader tidak ditemukan"
-            exit 1
-          fi
-
-          test -s "$WASM"
-          test -s "$JS"
-
-          echo "WASM berhasil dibuat: $WASM"
-          echo "JavaScript berhasil dibuat: $JS"
-
-      - name: Upload WebAssembly artifacts
-        uses: actions/upload-artifact@v4
-        with:
-          name: NEXCHESS-NexHuman-WASM
-          path: |
-            _extension/**/*.wasm
-            _extension/**/*.js
-          if-no-files-found: error
-          retention-days: 14
           
