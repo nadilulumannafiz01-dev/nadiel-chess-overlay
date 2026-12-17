@@ -23,6 +23,17 @@ jobs:
           distribution: temurin
           java-version: '17'
 
+      - name: Buat kunci (hanya sekali)
+        run: |
+          if [ ! -f nexchess.jks ]; then
+            keytool -genkeypair -keystore nexchess.jks -alias nadiel -keyalg RSA -keysize 2048 -validity 10000 -storepass android -keypass android -dname "CN=NEXCHESS"
+            git config user.name "github-actions"
+            git config user.email "github-actions@users.noreply.github.com"
+            git add -f nexchess.jks
+            git commit -m "Tambah kunci tanda tangan"
+            git push
+          fi
+
       - name: Install Android build tools
         run: |
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-34" "build-tools;34.0.0" "cmake;3.22.1" "ndk;26.1.10909125"
@@ -39,19 +50,6 @@ jobs:
         working-directory: source/nadiel-chess-overlay
         run: gradle --no-daemon :app:assembleDebug
 
-      - name: Ganti nama APK
-        run: cp source/nadiel-chess-overlay/app/build/outputs/apk/debug/app-debug.apk NEXCHESS.apk
-
-      - name: Upload APK
-        uses: actions/upload-artifact@v4
-        with:
-          name: NEXCHESS
-          path: NEXCHESS.apk
-          if-no-files-found: error
-          retention-days: 14
-
-      - name: Rilis
-        env:
-          GH_TOKEN: ${{ github.token }}
+      - name: Tanda tangani APK
         run: |
-          gh release create "debug-${{ github.run_number }}" NEXCHESS.apk --target "$GITHUB_SHA" --title "NEXCHESS build ${{ github.run_number }}"
+          "$ANDROID_HOME/build-tools/34.0.0/apksigner" sign --ks nexchess.jks --ks-key-alias nadiel --ks-pass pass:android
