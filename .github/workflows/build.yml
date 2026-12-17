@@ -16,7 +16,7 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: Siapkan source (buka zip otomatis)
+      - name: Siapkan source
         run: |
           set -e
           ZIP=""; BEST=0
@@ -33,23 +33,4 @@ jobs:
             unzip -o -q "$ZIP" -d _proj || { echo "ZIP rusak, unggah ulang."; exit 1; }
             SG=$(find _proj -name settings.gradle | head -n 1)
           elif [ -n "$(find . -maxdepth 3 -iname '*.zip' -not -path './.git/*')" ]; then
-            echo "Ada zip, tapi namanya tidak mengandung 'Android'."; exit 1
-          else
-            SG=$(find . -name settings.gradle -not -path './.git/*' | head -n 1)
-          fi
-          if [ -z "$SG" ]; then echo "settings.gradle tidak ditemukan."; exit 1; fi
-          PROJ=$(realpath "$(dirname "$SG")")
-          echo "PROJ=$PROJ" >> "$GITHUB_ENV"
-
-      - uses: actions/setup-java@v5
-        with:
-          distribution: temurin
-          java-version: '17'
-
-      - uses: gradle/actions/setup-gradle@v6
-        with:
-          gradle-version: '8.7'
-
-      - name: Build
-        env:
-          KEYSTORE_B64: ${{ secrets.KEYST
+            echo "Ada zip
