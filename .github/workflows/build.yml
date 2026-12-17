@@ -13,24 +13,42 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6
-        with:
-          fetch-depth: 0
 
       - name: Siapkan source
         run: |
-          set -e
-          ZIP=""; BEST=0
-          while IFS= read -r f; do
-            T=$(git log -1 --format=%ct -- "$f" 2>/dev/null || echo 0)
-            [ -z "$T" ] && T=0
-            echo "zip: $f (commit $T)"
-            if [ "$T" -ge "$BEST" ]; then BEST=$T; ZIP="$f"; fi
-          done < <(find . -maxdepth 3 -iname '*android*.zip' -not -path './.git/*' -not -path './_proj/*')
-          rm -rf _proj
-          if [ -n "$ZIP" ]; then
-            echo "Pakai zip: $ZIP"
-            mkdir -p _proj
-            unzip -o -q "$ZIP" -d _proj || { echo "ZIP rusak, unggah ulang."; exit 1; }
-            SG=$(find _proj -name settings.gradle | head -n 1)
-          elif [ -n "$(find . -maxdepth 3 -iname '*.zip' -not -path './.git/*')" ]; then
-            echo "Ada zip
+          ZIP=$(ls *Android*.zip | head -n 1)
+          unzip -oq "$ZIP" -d _proj
+          SG=$(find _proj -name settings.gradle | head -n 1)
+          test -n "$SG"
+          echo "PROJ=$(realpath $(dirname $SG))" >> $GITHUB_ENV
+
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: gradle/actions/setup-gradle@v6
+        with:
+          gradle-version: '8.7'
+
+      - name: Build
+        env:
+          KEYSTORE_B64: ${{ secrets.KEYSTORE_B64 }}
+          NEXCHESS_STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
+          NEXCHESS_KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          NEXCHESS_KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          export NEXCHESS_STORE_FILE=$RUNNER_TEMP/nadiel.jks
+          echo "$KEYSTORE_B64" | base64 -d > $NEXCHESS_STORE_FILE
+          test -s $NEXCHESS_STORE_FILE
+          cd "$PROJ"
+          gradle assembleRelease --no-daemon
+
+      - name: Rilis
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          OUT=$PROJ/app/build/outputs/apk/release
+          cp $OUT/app-release.apk nadiel-chess-overlay.apk
+          TAG=v1.${{ github.run_number }}
+          gh release create $TAG nadiel-chess-overlay.apk --target $GITHUB_SHA
