@@ -7,7 +7,7 @@ on:
       - main
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   build:
@@ -39,10 +39,19 @@ jobs:
         working-directory: source/nadiel-chess-overlay
         run: gradle --no-daemon :app:assembleDebug
 
+      - name: Ganti nama APK
+        run: cp source/nadiel-chess-overlay/app/build/outputs/apk/debug/app-debug.apk NEXCHESS.apk
+
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: NEXCHESS-Android-APK
-          path: source/nadiel-chess-overlay/app/build/outputs/apk/debug/*.apk
+          name: NEXCHESS
+          path: NEXCHESS.apk
           if-no-files-found: error
           retention-days: 14
+
+      - name: Rilis
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "debug-${{ github.run_number }}" NEXCHESS.apk --target "$GITHUB_SHA" --title "NEXCHESS build ${{ github.run_number }}"
