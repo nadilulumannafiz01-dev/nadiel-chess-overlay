@@ -1,4 +1,4 @@
-name: Build APK
+name: Build NEXCHESS APK (Legacy Signing)
 
 on:
   workflow_dispatch:
@@ -6,68 +6,71 @@ on:
     branches: [main]
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   build:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v6
+      - name: Checkout repository
+        uses: actions/checkout@v4
         with:
-          fetch-depth: 0
+          fetch-depth: 1
 
-      - name: Siapkan source
+      - name: Find and extract latest Android source ZIP
+        shell: bash
         run: |
-          set -e
-          ZIP=""; BEST=0
-          while IFS= read -r f; do
-            T=$(git log -1 --format=%ct -- "$f")
-            if [ "${T:-0}" -ge "$BEST" ]; then BEST=${T:-0}; ZIP="$f"; fi
-          done < <(find . -maxdepth 3 -iname '*android*.zip' -not -path './.git/*')
-          if [ -z "$ZIP" ]; then echo "Zip Android tidak ditemukan"; exit 1; fi
-          echo "Pakai zip: $ZIP"
+          set -euo pipefail
+          ZIP="$(find . -maxdepth 3 -type f -iname '*android*.zip' -not -path './.git/*' -printf '%T@ %p\n' | sort -nr | head -n1 | cut -d' ' -f2-)"
+          if [[ -z "${ZIP:-}" ]]; then echo 'Android source ZIP not found'; exit 1; fi
+          echo "Using: $ZIP"
+          mkdir -p _proj
           unzip -oq "$ZIP" -d _proj
-          SG=$(find _proj -name settings.gradle | head -n 1)
-          if [ -z "$SG" ]; then echo "settings.gradle tidak ditemukan"; exit 1; fi
-          echo "PROJ=$(realpath "$(dirname "$SG")")" >> "$GITHUB_ENV"
+          SETTINGS="$(find _proj -type f \( -name settings.gradle -o -name settings.gradle.kts \) -print -quit)"
+          if [[ -z "$SETTINGS" ]]; then echo 'settings.gradle(.kts) not found'; exit 1; fi
+          PROJ="$(dirname "$SETTINGS")"
+          echo "PROJ=$PROJ" >> "$GITHUB_ENV"
+          test -s "$PROJ/app/nadiel-release.keystore"
+          echo 'Legacy release keystore found in source archive.'
 
-      - uses: actions/setup-java@v5
+      - name: Set up Java 17
+        uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '17'
 
-      - uses: gradle/actions/setup-gradle@v6
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Accept SDK licenses and install native tools
+        shell: bash
+        run: |
+          yes | sdkmanager --licenses >/dev/null || true
+          sdkmanager "platform-tools" "cmake;3.22.1" "ndk;26.1.10909125"
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.7'
 
-      - name: Buat kunci (hanya sekali)
+      - name: Build signed release APK using bundled legacy keystore
+        shell: bash
         run: |
-          if [ ! -f nexchess.jks ]; then
-            keytool -genkeypair -keystore nexchess.jks -alias nadiel -keyalg RSA -keysize 2048 -validity 10000 -storepass android -keypass android -dname "CN=NEXCHESS"
-            git config user.name "github-actions"
-            git config user.email "github-actions@users.noreply.github.com"
-            git add -f nexchess.jks
-            git commit -m "Tambah kunci tanda tangan"
-            git push
-          fi
-
-      - name: Build
-        run: |
+          set -euo pipefail
           cd "$PROJ"
-          gradle assembleDebug --no-daemon --stacktrace
+          gradle --no-daemon :app:assembleRelease --stacktrace
+          APK="app/build/outputs/apk/release/app-release.apk"
+          test -s "$APK"
+          BT="$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -n1)"
+          "$BT/apksigner" verify --verbose --print-certs "$APK"
+          mkdir -p "$GITHUB_WORKSPACE/out"
+          cp "$APK" "$GITHUB_WORKSPACE/out/NEXCHESS-release.apk"
 
-      - name: Tanda tangani APK
-        run: |
-          set -e
-          BT=$(ls -d $ANDROID_HOME/build-tools/* | sort -V | tail -n 1)
-          $BT/apksigner sign --ks nexchess.jks --ks-key-alias nadiel --ks-pass pass:android --out NEXCHESS.apk "$PROJ/app/build/outputs/apk/debug/app-debug.apk"
-          $BT/apksigner verify -v --print-certs NEXCHESS.apk
-
-      - name: Rilis ke GitHub Releases
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          gh release create "v1.${{ github.run_number }}" NEXCHESS.apk \
-            --target "$GITHUB_SHA" \
-            --title "NEXCHESS build ${{ github.run_number }}" \
-            --notes "APK otomatis dari commit $GITHUB_SHA"
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: NEXCHESS-release-APK
+          path: out/NEXCHESS-release.apk
+          if-no-files-found: error
+          retention-days: 14
+          
