@@ -19,37 +19,26 @@ jobs:
       - name: Siapkan source (buka zip otomatis)
         run: |
           set -e
-          echo "Isi repo:"; ls -la
-          # Hanya zip yang namanya mengandung "Android" (zip extension diabaikan).
-          # Kalau ada beberapa, pilih yang waktu COMMIT-nya terbaru (bukan mtime file: setelah checkout semua file mtime-nya sama,
-          # sehingga zip lama bisa ikut terbangun dan APK-nya "paket tidak valid" / tidak mau menimpa).
           ZIP=""; BEST=0
           while IFS= read -r f; do
             T=$(git log -1 --format=%ct -- "$f" 2>/dev/null || echo 0)
             [ -z "$T" ] && T=0
-            echo "  zip: $f  (commit $T)"
+            echo "zip: $f (commit $T)"
             if [ "$T" -ge "$BEST" ]; then BEST=$T; ZIP="$f"; fi
           done < <(find . -maxdepth 3 -iname '*android*.zip' -not -path './.git/*' -not -path './_proj/*')
           rm -rf _proj
           if [ -n "$ZIP" ]; then
             echo "Pakai zip: $ZIP"
-            ls -la "$ZIP"
             mkdir -p _proj
-            if ! unzip -o -q "$ZIP" -d _proj; then
-              echo "unzip gagal, coba lewat python"
-              python3 -c "import zipfile,sys; zipfile.ZipFile(sys.argv[1]).extractall('_proj')" "$ZIP" \
-                || { echo "ZIP RUSAK atau tidak lengkap. Unggah ulang file zip ke repo."; exit 1; }
-            fi
-            SG=$(find _proj -name settings.gradle 2>/dev/null | head -n 1)
+            unzip -o -q "$ZIP" -d _proj || { echo "ZIP rusak, unggah ulang."; exit 1; }
+            SG=$(find _proj -name settings.gradle | head -n 1)
           elif [ -n "$(find . -maxdepth 3 -iname '*.zip' -not -path './.git/*')" ]; then
-            echo "Ada zip, tapi tidak ada yang namanya mengandung 'Android'."; exit 1
+            echo "Ada zip, tapi namanya tidak mengandung 'Android'."; exit 1
           else
-            echo "Tidak ada file zip, pakai source yang sudah ada di repo"
             SG=$(find . -name settings.gradle -not -path './.git/*' | head -n 1)
           fi
-          if [ -z "$SG" ]; then echo "settings.gradle tidak ditemukan. Isi zip salah."; find . -not -path './.git/*' | head -50; exit 1; fi
+          if [ -z "$SG" ]; then echo "settings.gradle tidak ditemukan."; exit 1; fi
           PROJ=$(realpath "$(dirname "$SG")")
-          echo "Folder proyek: $PROJ"
           echo "PROJ=$PROJ" >> "$GITHUB_ENV"
 
       - uses: actions/setup-java@v5
@@ -62,35 +51,5 @@ jobs:
           gradle-version: '8.7'
 
       - name: Build
-        run: |
-          cd "$PROJ"
-          gradle assembleDebug --no-daemon --stacktrace
-
-      - name: Siapkan APK
-        run: |
-          cp "$PROJ/app/build/outputs/apk/debug/app-debug.apk" nadiel-chess-overlay.apk
-          ls -la nadiel-chess-overlay.apk
-
-      - name: Diagnosa APK
-        run: |
-          set -e
-          BT=$(ls -d $ANDROID_HOME/build-tools/* | sort -V | tail -n 1)
-          echo "build-tools: $BT"
-          echo "== badging (package, versionCode, sdk, native-code, testOnly) =="
-          $BT/aapt2 dump badging nadiel-chess-overlay.apk | grep -E "^package|sdkVersion|native-code|testOnly" || true
-          echo "== tanda tangan =="
-          # Gagal di sini = APK tidak valid, jangan dirilis
-          $BT/apksigner verify -v --print-certs nadiel-chess-overlay.apk
-          echo "== library native di dalam APK =="
-          unzip -l nadiel-chess-overlay.apk | grep -E "\.so$" || true
-          echo "== zip utuh? =="
-          unzip -tq nadiel-chess-overlay.apk
-
-      - name: Rilis ke GitHub Releases
         env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          gh release create "v1.${{ github.run_number }}" nadiel-chess-overlay.apk \
-            --title "Nadiel Chess Overlay build ${{ github.run_number }}" \
-            --notes "APK otomatis dari commit ${{ github.sha }}"
-            
+          KEYSTORE_B64: ${{ secrets.KEYST
