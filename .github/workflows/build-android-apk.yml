@@ -1,4 +1,3 @@
-
 name: Build NEXCHESS Android APK
 
 on:
@@ -24,20 +23,9 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-      - name: Setup Android SDK
-        uses: android-actions/setup-android@v3
-
-      - name: Accept Android SDK licenses
-        run: yes | sdkmanager --licenses
-
       - name: Install Android build tools
         run: |
-          sdkmanager \
-            "platform-tools" \
-            "platforms;android-35" \
-            "build-tools;35.0.0" \
-            "cmake;3.22.1" \
-            "ndk;26.1.10909125"
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-34" "build-tools;34.0.0" "cmake;3.22.1" "ndk;26.1.10909125"
 
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
@@ -45,13 +33,11 @@ jobs:
           gradle-version: '8.7'
 
       - name: Extract source ZIP
-        run: |
-          unzip -q NEXCHESS-Android-License-Hardening-Source.zip -d source
+        run: unzip -q NEXCHESS-Android-License-Hardening-Source.zip -d source
 
       - name: Build Debug APK
         working-directory: source/nadiel-chess-overlay
-        run: |
-          gradle --no-daemon :app:assembleDebug
+        run: gradle --no-daemon :app:assembleDebug
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
@@ -60,4 +46,3 @@ jobs:
           path: source/nadiel-chess-overlay/app/build/outputs/apk/debug/*.apk
           if-no-files-found: error
           retention-days: 14
-          
