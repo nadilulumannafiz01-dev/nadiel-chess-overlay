@@ -20,8 +20,6 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
-        with:
-          fetch-depth: 1
 
       - name: Extract Android source
         id: source
@@ -32,16 +30,15 @@ jobs:
           ZIP="NEXCHESS-Android-Source.zip"
 
           if [[ ! -f "$ZIP" ]]; then
-            echo "ERROR: Source ZIP not found: $ZIP"
-            find . -maxdepth 3 -type f -iname '*.zip'
+            echo "ERROR: Source ZIP not found."
             exit 1
           fi
 
           unzip -t "$ZIP"
-          mkdir -p "$RUNNER_TEMP/nexchess-android-src"
-          unzip -oq "$ZIP" -d "$RUNNER_TEMP/nexchess-android-src"
+          mkdir -p "$RUNNER_TEMP/nexchess-source"
+          unzip -oq "$ZIP" -d "$RUNNER_TEMP/nexchess-source"
 
-          SETTINGS="$(find "$RUNNER_TEMP/nexchess-android-src" \
+          SETTINGS="$(find "$RUNNER_TEMP/nexchess-source" \
             -type f \( -name settings.gradle -o -name settings.gradle.kts \) \
             -print -quit)"
 
@@ -58,18 +55,18 @@ jobs:
           fi
 
           echo "project_dir=$PROJECT_DIR" >> "$GITHUB_OUTPUT"
-          echo "Android project ditemukan."
+          echo "Project: $PROJECT_DIR"
 
       - name: Restore release keystore
         shell: bash
         env:
-          NEXCHESS_KEYSTORE_BASE64: ${{ secrets.NEXCHESS_KEYSTORE_BASE64 }}
+          KEYSTORE_BASE64: ${{ secrets.NEXCHESS_KEYSTORE_BASE64 }}
           PROJECT_DIR: ${{ steps.source.outputs.project_dir }}
         run: |
           set -euo pipefail
 
-          if [[ -z "${NEXCHESS_KEYSTORE_BASE64:-}" ]]; then
-            echo "ERROR: Secret NEXCHESS_KEYSTORE_BASE64 kosong."
+          if [[ -z "${KEYSTORE_BASE64:-}" ]]; then
+            echo "ERROR: NEXCHESS_KEYSTORE_BASE64 kosong."
             exit 1
           fi
 
@@ -77,49 +74,11 @@ jobs:
 
           mkdir -p "$(dirname "$KEYSTORE")"
 
-          printf '%s' "$NEXCHESS_KEYSTORE_BASE64" \
+          printf '%s' "$KEYSTORE_BASE64" \
             | base64 --decode > "$KEYSTORE"
 
           test -s "$KEYSTORE"
-
-          echo "Keystore berhasil dipulihkan."
-
-      - name: Validate keystore and passwords
-        shell: bash
-        env:
-          STORE_PASSWORD: ${{ secrets.NEXCHESS_STORE_PASSWORD }}
-          KEY_PASSWORD: ${{ secrets.NEXCHESS_KEY_PASSWORD }}
-          PROJECT_DIR: ${{ steps.source.outputs.project_dir }}
-        run: |
-          set -euo pipefail
-
-          KEYSTORE="$PROJECT_DIR/app/nadiel-release.keystore"
-
-          if [[ -z "${STORE_PASSWORD:-}" || -z "${KEY_PASSWORD:-}" ]]; then
-            echo "ERROR: Password secrets belum lengkap."
-            exit 1
-          fi
-
-          echo "Checking keystore and alias..."
-
-          keytool -list \
-            -keystore "$KEYSTORE" \
-            -storepass:env STORE_PASSWORD \
-            -alias nadiel
-
-          echo "Checking private key password..."
-
-          keytool -certreq \
-            -keystore "$KEYSTORE" \
-            -storetype JKS \
-            -storepass:env STORE_PASSWORD \
-            -keypass:env KEY_PASSWORD \
-            -alias nadiel \
-            -file "$RUNNER_TEMP/nexchess-check.csr"
-
-          rm -f "$RUNNER_TEMP/nexchess-check.csr"
-
-          echo "Keystore and private key validation passed."
+          echo "Keystore restored."
 
       - name: Set up Java 17
         uses: actions/setup-java@v4
@@ -160,54 +119,42 @@ jobs:
         with:
           gradle-version: '8.7'
 
-      - name: Configure release signing and version
+      - name: Validate keystore
         shell: bash
         env:
+          STORE_PASSWORD: ${{ secrets.NEXCHESS_STORE_PASSWORD }}
+          KEY_PASSWORD: ${{ secrets.NEXCHESS_KEY_PASSWORD }}
           PROJECT_DIR: ${{ steps.source.outputs.project_dir }}
         run: |
           set -euo pipefail
 
-          python3 - "$PROJECT_DIR/app/build.gradle" <<'PY'
-          import pathlib
-          import re
-          import sys
+          KEYSTORE="$PROJECT_DIR/app/nadiel-release.keystore"
 
-          path = pathlib.Path(sys.argv[1])
-          text = path.read_text()
+          if [[ -z "${STORE_PASSWORD:-}" ]]; then
+            echo "ERROR: Store password kosong."
+            exit 1
+          fi
 
-          if "storePassword 'nadiel2026'" not in text:
-              raise SystemExit(
-                  "ERROR: Konfigurasi storePassword lama tidak ditemukan."
-              )
+          if [[ -z "${KEY_PASSWORD:-}" ]]; then
+            echo "ERROR: Key password kosong."
+            exit 1
+          fi
 
-          if "keyPassword 'nadiel2026'" not in text:
-              raise SystemExit(
-                  "ERROR: Konfigurasi keyPassword lama tidak ditemukan."
-              )
+          keytool -list \
+            -keystore "$KEYSTORE" \
+            -storepass:env STORE_PASSWORD \
+            -alias nadiel
 
-          text = text.replace(
-              "storePassword 'nadiel2026'",
-              'storePassword System.getenv("NEXCHESS_STORE_PASSWORD")'
-          )
+          keytool -certreq \
+            -keystore "$KEYSTORE" \
+            -storepass:env STORE_PASSWORD \
+            -keypass:env KEY_PASSWORD \
+            -alias nadiel \
+            -file "$RUNNER_TEMP/nexchess-check.csr"
 
-          text = text.replace(
-              "keyPassword 'nadiel2026'",
-              'keyPassword System.getenv("NEXCHESS_KEY_PASSWORD")'
-          )
+          rm -f "$RUNNER_TEMP/nexchess-check.csr"
 
-          text, count = re.subn(
-              r'versionName\s+["\']1\.4\.8["\']',
-              'versionName "1.5.0"',
-              text,
-              count=1
-          )
-
-          if count != 1:
-              raise SystemExit("ERROR: versionName 1.4.8 tidak ditemukan.")
-
-          path.write_text(text)
-          print("Signing configuration and version updated.")
-          PY
+          echo "Keystore validation passed."
 
       - name: Build release APK
         shell: bash
@@ -237,8 +184,6 @@ jobs:
           cp "$APK" \
             "$GITHUB_WORKSPACE/out/NEXCHESS-Android-release.apk"
 
-          echo "Release APK created."
-
       - name: Verify APK signature
         shell: bash
         run: |
@@ -249,8 +194,6 @@ jobs:
           APKSIGNER="$(find "$SDK/build-tools" \
             -type f -name apksigner -print | sort -V | tail -n1)"
 
-          test -x "$APKSIGNER"
-
           "$APKSIGNER" verify \
             --verbose \
             --print-certs \
@@ -258,7 +201,7 @@ jobs:
 
           echo "APK signature verified."
 
-      - name: Upload Android APK artifact
+      - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
           name: NEXCHESS-Android-release-APK
