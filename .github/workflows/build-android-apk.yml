@@ -23,7 +23,7 @@ jobs:
         with:
           fetch-depth: 1
 
-      - name: Locate and validate Android source ZIP
+      - name: Extract Android source
         id: source
         shell: bash
         run: |
@@ -33,13 +33,11 @@ jobs:
 
           if [[ ! -f "$ZIP" ]]; then
             echo "ERROR: Source ZIP not found: $ZIP"
-            find . -maxdepth 3 -type f -iname '*.zip' \
-              -not -path './.git/*' -print
+            find . -maxdepth 3 -type f -iname '*.zip'
             exit 1
           fi
 
           unzip -t "$ZIP"
-
           mkdir -p "$RUNNER_TEMP/nexchess-android-src"
           unzip -oq "$ZIP" -d "$RUNNER_TEMP/nexchess-android-src"
 
@@ -48,47 +46,80 @@ jobs:
             -print -quit)"
 
           if [[ -z "$SETTINGS" ]]; then
-            echo "ERROR: settings.gradle(.kts) tidak ditemukan."
+            echo "ERROR: settings.gradle tidak ditemukan."
             exit 1
           fi
 
           PROJECT_DIR="$(dirname "$SETTINGS")"
 
-          if [[ ! -f "$PROJECT_DIR/app/build.gradle" && \
-                ! -f "$PROJECT_DIR/app/build.gradle.kts" ]]; then
-            echo "ERROR: Gradle app module tidak ditemukan."
+          if [[ ! -f "$PROJECT_DIR/app/build.gradle" ]]; then
+            echo "ERROR: app/build.gradle tidak ditemukan."
             exit 1
           fi
 
           echo "project_dir=$PROJECT_DIR" >> "$GITHUB_OUTPUT"
-          echo "Android project: $PROJECT_DIR"
+          echo "Android project ditemukan."
 
       - name: Restore release keystore
         shell: bash
         env:
           NEXCHESS_KEYSTORE_BASE64: ${{ secrets.NEXCHESS_KEYSTORE_BASE64 }}
+          PROJECT_DIR: ${{ steps.source.outputs.project_dir }}
         run: |
           set -euo pipefail
 
           if [[ -z "${NEXCHESS_KEYSTORE_BASE64:-}" ]]; then
-            echo "ERROR: Secret NEXCHESS_KEYSTORE_BASE64 belum diatur."
+            echo "ERROR: Secret NEXCHESS_KEYSTORE_BASE64 kosong."
             exit 1
           fi
 
-          PROJECT_DIR="${{ steps.source.outputs.project_dir }}"
-          KEYSTORE_PATH="$PROJECT_DIR/app/nadiel-release.keystore"
+          KEYSTORE="$PROJECT_DIR/app/nadiel-release.keystore"
 
-          mkdir -p "$(dirname "$KEYSTORE_PATH")"
+          mkdir -p "$(dirname "$KEYSTORE")"
 
           printf '%s' "$NEXCHESS_KEYSTORE_BASE64" \
-            | base64 --decode > "$KEYSTORE_PATH"
+            | base64 --decode > "$KEYSTORE"
 
-          if [[ ! -s "$KEYSTORE_PATH" ]]; then
-            echo "ERROR: Keystore gagal dipulihkan."
+          test -s "$KEYSTORE"
+
+          echo "Keystore berhasil dipulihkan."
+
+      - name: Validate keystore and passwords
+        shell: bash
+        env:
+          STORE_PASSWORD: ${{ secrets.NEXCHESS_STORE_PASSWORD }}
+          KEY_PASSWORD: ${{ secrets.NEXCHESS_KEY_PASSWORD }}
+          PROJECT_DIR: ${{ steps.source.outputs.project_dir }}
+        run: |
+          set -euo pipefail
+
+          KEYSTORE="$PROJECT_DIR/app/nadiel-release.keystore"
+
+          if [[ -z "${STORE_PASSWORD:-}" || -z "${KEY_PASSWORD:-}" ]]; then
+            echo "ERROR: Password secrets belum lengkap."
             exit 1
           fi
 
-          echo "Release keystore berhasil dipulihkan."
+          echo "Checking keystore and alias..."
+
+          keytool -list \
+            -keystore "$KEYSTORE" \
+            -storepass:env STORE_PASSWORD \
+            -alias nadiel
+
+          echo "Checking private key password..."
+
+          keytool -certreq \
+            -keystore "$KEYSTORE" \
+            -storetype JKS \
+            -storepass:env STORE_PASSWORD \
+            -keypass:env KEY_PASSWORD \
+            -alias nadiel \
+            -file "$RUNNER_TEMP/nexchess-check.csr"
+
+          rm -f "$RUNNER_TEMP/nexchess-check.csr"
+
+          echo "Keystore and private key validation passed."
 
       - name: Set up Java 17
         uses: actions/setup-java@v4
@@ -103,13 +134,8 @@ jobs:
 
           SDK="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
 
-          if [[ ! -d "$SDK" ]]; then
-            echo "ERROR: Android SDK tidak ditemukan: $SDK"
-            exit 1
-          fi
-
           SDKMANAGER="$(find "$SDK/cmdline-tools" \
-            -type f -name sdkmanager -print -quit 2>/dev/null || true)"
+            -type f -name sdkmanager -print -quit)"
 
           if [[ -z "$SDKMANAGER" ]]; then
             echo "ERROR: sdkmanager tidak ditemukan."
@@ -134,19 +160,67 @@ jobs:
         with:
           gradle-version: '8.7'
 
-      - name: Build release APK
+      - name: Configure release signing and version
         shell: bash
         env:
           PROJECT_DIR: ${{ steps.source.outputs.project_dir }}
         run: |
           set -euo pipefail
 
+          python3 - "$PROJECT_DIR/app/build.gradle" <<'PY'
+          import pathlib
+          import re
+          import sys
+
+          path = pathlib.Path(sys.argv[1])
+          text = path.read_text()
+
+          if "storePassword 'nadiel2026'" not in text:
+              raise SystemExit(
+                  "ERROR: Konfigurasi storePassword lama tidak ditemukan."
+              )
+
+          if "keyPassword 'nadiel2026'" not in text:
+              raise SystemExit(
+                  "ERROR: Konfigurasi keyPassword lama tidak ditemukan."
+              )
+
+          text = text.replace(
+              "storePassword 'nadiel2026'",
+              'storePassword System.getenv("NEXCHESS_STORE_PASSWORD")'
+          )
+
+          text = text.replace(
+              "keyPassword 'nadiel2026'",
+              'keyPassword System.getenv("NEXCHESS_KEY_PASSWORD")'
+          )
+
+          text, count = re.subn(
+              r'versionName\s+["\']1\.4\.8["\']',
+              'versionName "1.5.0"',
+              text,
+              count=1
+          )
+
+          if count != 1:
+              raise SystemExit("ERROR: versionName 1.4.8 tidak ditemukan.")
+
+          path.write_text(text)
+          print("Signing configuration and version updated.")
+          PY
+
+      - name: Build release APK
+        shell: bash
+        env:
+          PROJECT_DIR: ${{ steps.source.outputs.project_dir }}
+          NEXCHESS_STORE_PASSWORD: ${{ secrets.NEXCHESS_STORE_PASSWORD }}
+          NEXCHESS_KEY_PASSWORD: ${{ secrets.NEXCHESS_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+
           cd "$PROJECT_DIR"
 
-          if [[ ! -s "app/nadiel-release.keystore" ]]; then
-            echo "ERROR: Release keystore tidak ditemukan."
-            exit 1
-          fi
+          test -s app/nadiel-release.keystore
 
           gradle --no-daemon --stacktrace :app:assembleRelease
 
@@ -154,7 +228,7 @@ jobs:
 
           if [[ ! -s "$APK" ]]; then
             echo "ERROR: APK release tidak ditemukan."
-            find app/build/outputs -maxdepth 5 -type f -print || true
+            find app/build/outputs -type f -print || true
             exit 1
           fi
 
@@ -163,7 +237,7 @@ jobs:
           cp "$APK" \
             "$GITHUB_WORKSPACE/out/NEXCHESS-Android-release.apk"
 
-          echo "APK release berhasil dibuat."
+          echo "Release APK created."
 
       - name: Verify APK signature
         shell: bash
@@ -175,17 +249,14 @@ jobs:
           APKSIGNER="$(find "$SDK/build-tools" \
             -type f -name apksigner -print | sort -V | tail -n1)"
 
-          if [[ -z "$APKSIGNER" ]]; then
-            echo "ERROR: apksigner tidak ditemukan."
-            exit 1
-          fi
+          test -x "$APKSIGNER"
 
           "$APKSIGNER" verify \
             --verbose \
             --print-certs \
             out/NEXCHESS-Android-release.apk
 
-          echo "APK signature verification passed."
+          echo "APK signature verified."
 
       - name: Upload Android APK artifact
         uses: actions/upload-artifact@v4
