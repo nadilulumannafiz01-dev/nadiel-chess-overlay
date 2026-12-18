@@ -1,178 +1,145 @@
-
-name: Build NEXCHESS APK (Legacy Signing)
+name: Build NEXCHESS Android APK
 
 on:
   workflow_dispatch:
   push:
-    branches:
-      - main
+    branches: [main]
+    paths:
+      - 'NEXCHESS-Android-Source.zip'
+      - '.github/workflows/build-android-apk.yml'
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
-  build:
+  build-android:
     runs-on: ubuntu-latest
-
+    timeout-minutes: 45
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
         with:
-          fetch-depth: 0
+          fetch-depth: 1
 
-      - name: Extract Android source ZIP
+      - name: Locate and validate Android source ZIP
+        id: source
         shell: bash
         run: |
           set -euo pipefail
-
-          ZIP="NEXCHESS-Android-License-Compatibility-Restore-Fixed.zip"
-
-          if [ ! -f "$ZIP" ]; then
+          ZIP="NEXCHESS-Android-Source.zip"
+          if [[ ! -f "$ZIP" ]]; then
             echo "ERROR: Source ZIP not found: $ZIP"
             echo "Available ZIP files:"
-            find . -maxdepth 2 -iname "*.zip"
+            find . -maxdepth 3 -type f -iname '*.zip' -not -path './.git/*' -print
             exit 1
           fi
-
-          mkdir -p _proj
-          unzip -oq "$ZIP" -d _proj
-
-          SETTINGS=$(find _proj -type f \
-            \( -name settings.gradle -o -name settings.gradle.kts \) \
-            -print -quit)
-
-          if [ -z "$SETTINGS" ]; then
-            echo "ERROR: Gradle settings not found"
+          unzip -t "$ZIP"
+          mkdir -p "$RUNNER_TEMP/nexchess-android-src"
+          unzip -oq "$ZIP" -d "$RUNNER_TEMP/nexchess-android-src"
+          SETTINGS="$(find "$RUNNER_TEMP/nexchess-android-src" -type f \( -name settings.gradle -o -name settings.gradle.kts \) -print -quit)"
+          if [[ -z "$SETTINGS" ]]; then
+            echo 'ERROR: settings.gradle(.kts) tidak ditemukan di ZIP Android.'
+            find "$RUNNER_TEMP/nexchess-android-src" -maxdepth 5 -type f -print
             exit 1
           fi
-
-          PROJ="$(dirname "$SETTINGS")"
-          echo "PROJ=$PROJ" >> "$GITHUB_ENV"
-
-          KEY="$PROJ/app/nadiel-release.keystore"
-
-          if [ ! -s "$KEY" ]; then
-            echo "ERROR: Legacy release keystore not found"
+          PROJECT_DIR="$(dirname "$SETTINGS")"
+          if [[ ! -f "$PROJECT_DIR/app/build.gradle" && ! -f "$PROJECT_DIR/app/build.gradle.kts" ]]; then
+            echo "ERROR: Gradle app module tidak ditemukan di $PROJECT_DIR/app"
             exit 1
           fi
+          echo "project_dir=$PROJECT_DIR" >> "$GITHUB_OUTPUT"
+          echo "Android project: $PROJECT_DIR"
 
-          echo "Android source and legacy keystore found."
+      - name: Restore original release signing keystore
+        shell: bash
+        env:
+          NEXCHESS_KEYSTORE_BASE64: ${{ secrets.NEXCHESS_KEYSTORE_BASE64 }}
+        run: |
+          set -euo pipefail
+          if [[ -z "${NEXCHESS_KEYSTORE_BASE64:-}" ]]; then
+            echo 'ERROR: GitHub Secret NEXCHESS_KEYSTORE_BASE64 belum diatur.'
+            echo 'Isi secret dengan Base64 dari keystore release ASLI yang dipakai APK terpasang.'
+            exit 1
+          fi
+          KEYSTORE_PATH="${{ steps.source.outputs.project_dir }}/app/nadiel-release.keystore"
+          mkdir -p "$(dirname "$KEYSTORE_PATH")"
+          printf '%s' "$NEXCHESS_KEYSTORE_BASE64" | base64 --decode > "$KEYSTORE_PATH"
+          test -s "$KEYSTORE_PATH"
+          echo 'Original keystore restored (contents are not printed).'
 
-      - name: Setup Java 17
+      - name: Set up Java 17
         uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '17'
 
-      - name: Setup Android SDK manually
+      - name: Install Android SDK, NDK and CMake
         shell: bash
         run: |
           set -euo pipefail
-
-          SDK="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
-
-          if [ -z "$SDK" ]; then
-            echo "ERROR: Android SDK not found"
+          SDK="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          if [[ ! -d "$SDK" ]]; then
+            echo "ERROR: Android SDK directory not found: $SDK"
             exit 1
           fi
-
-          SDKMANAGER="$SDK/cmdline-tools/16.0/bin/sdkmanager"
-
-          if [ ! -x "$SDKMANAGER" ]; then
-            SDKMANAGER="$(find "$SDK/cmdline-tools" \
-              -type f -name sdkmanager | sort -V | tail -n 1)"
-          fi
-
-          if [ -z "$SDKMANAGER" ] || [ ! -x "$SDKMANAGER" ]; then
-            echo "ERROR: sdkmanager not found"
+          SDKMANAGER="$(find "$SDK/cmdline-tools" -type f -name sdkmanager -print -quit 2>/dev/null || true)"
+          if [[ -z "$SDKMANAGER" ]]; then
+            echo 'ERROR: sdkmanager tidak ditemukan di Android SDK runner.'
             exit 1
           fi
+          echo "Using SDK: $SDK"
+          yes | "$SDKMANAGER" --licenses >/dev/null || true
+          "$SDKMANAGER" --install \
+            'platform-tools' \
+            'platforms;android-34' \
+            'build-tools;34.0.0' \
+            'cmake;3.22.1' \
+            'ndk;26.1.10909125'
+          echo "ANDROID_HOME=$SDK" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$SDK" >> "$GITHUB_ENV"
+          echo "$SDK/platform-tools" >> "$GITHUB_PATH"
 
-          echo "Using SDK manager: $SDKMANAGER"
-
-          set +o pipefail
-          yes | "$SDKMANAGER" --licenses
-          set -o pipefail
-
-          "$SDKMANAGER" \
-            "platform-tools" \
-            "platforms;android-34" \
-            "build-tools;34.0.0" \
-            "cmake;3.22.1" \
-            "ndk;26.1.10909125"
-
-          echo "Android SDK setup completed."
-
-      - name: Setup Gradle
+      - name: Set up Gradle 8.7
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.7'
 
-      - name: Build NEXCHESS Release APK
+      - name: Build release APK
         shell: bash
+        env:
+          PROJECT_DIR: ${{ steps.source.outputs.project_dir }}
         run: |
           set -euo pipefail
-
-          cd "$PROJ"
-
-          gradle --no-daemon \
-            :app:assembleRelease \
-            --stacktrace
-
-          APK="app/build/outputs/apk/release/app-release.apk"
-
-          if [ ! -s "$APK" ]; then
-            echo "ERROR: Release APK was not generated"
-            find app/build/outputs -type f -name "*.apk"
+          cd "$PROJECT_DIR"
+          test -s app/nadiel-release.keystore
+          gradle --no-daemon --stacktrace :app:assembleRelease
+          APK='app/build/outputs/apk/release/app-release.apk'
+          if [[ ! -s "$APK" ]]; then
+            echo "ERROR: APK output not found: $PROJECT_DIR/$APK"
+            find app/build/outputs -maxdepth 5 -type f -print 2>/dev/null || true
             exit 1
           fi
-
           mkdir -p "$GITHUB_WORKSPACE/out"
+          cp "$APK" "$GITHUB_WORKSPACE/out/NEXCHESS-Android-release.apk"
 
-          cp "$APK" \
-            "$GITHUB_WORKSPACE/out/NEXCHESS-release.apk"
-
-          echo "Release APK generated successfully."
-
-      - name: Verify APK signature
+      - name: Verify APK signature and package metadata
         shell: bash
         run: |
           set -euo pipefail
-
-          BT="$(find "$ANDROID_HOME/build-tools" \
-            -mindepth 1 -maxdepth 1 -type d \
-            | sort -V | tail -n 1)"
-
-          if [ ! -x "$BT/apksigner" ]; then
-            echo "ERROR: apksigner not found"
-            exit 1
+          SDK="${ANDROID_HOME:-${ANDROID_SDK_ROOT}}"
+          APKSIGNER="$(find "$SDK/build-tools" -type f -name apksigner -print | sort -V | tail -n1)"
+          AAPT="$(find "$SDK/build-tools" -type f -name aapt -print | sort -V | tail -n1)"
+          test -x "$APKSIGNER"
+          "$APKSIGNER" verify --verbose --print-certs out/NEXCHESS-Android-release.apk
+          if [[ -n "$AAPT" ]]; then
+            "$AAPT" dump badging out/NEXCHESS-Android-release.apk | head -n 5
           fi
 
-          "$BT/apksigner" verify \
-            --verbose \
-            --print-certs \
-            "$GITHUB_WORKSPACE/out/NEXCHESS-release.apk"
-
-      - name: Upload APK artifact
+      - name: Upload Android APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: NEXCHESS-release-APK
-          path: out/NEXCHESS-release.apk
+          name: NEXCHESS-Android-release-APK
+          path: out/NEXCHESS-Android-release.apk
           if-no-files-found: error
           retention-days: 14
-
-      - name: Publish APK to GitHub Releases
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: v1.4.2
-          name: NEXCHESS v1.4.2
-          body: |
-            NEXCHESS Android Release
-
-            - Build type: Release APK
-            - Signing: Legacy release keystore
-            - Platform: Android
-
-          files: out/NEXCHESS-release.apk
-          make_latest: true
           
