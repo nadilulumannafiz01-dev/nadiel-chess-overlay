@@ -121,6 +121,8 @@ jobs:
         shell: bash
         env:
           PROJECT_DIR: ${{ steps.source.outputs.project_dir }}
+          NEXCHESS_STORE_PASSWORD: ${{ secrets.NEXCHESS_STORE_PASSWORD }}
+          NEXCHESS_KEY_PASSWORD: ${{ secrets.NEXCHESS_KEY_PASSWORD }}
         run: |
           set -euo pipefail
           cd "$PROJECT_DIR"
