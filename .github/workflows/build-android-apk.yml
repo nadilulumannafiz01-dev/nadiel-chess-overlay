@@ -1,4 +1,3 @@
-
 name: Build NEXCHESS Android APK
 
 on:
@@ -20,7 +19,7 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Download source from GitHub Releases
+      - name: Download and reassemble source from GitHub Releases
         id: source
         shell: bash
         env:
@@ -29,23 +28,46 @@ jobs:
         run: |
           set -euo pipefail
 
-          mkdir -p "$RUNNER_TEMP/nexchess-src"
+          mkdir -p "$RUNNER_TEMP/nexchess-src/parts"
 
           gh release download v2.5 \
             --repo "$REPO" \
-            --pattern "NEXCHESS-Android-Source.zip" \
-            --dir "$RUNNER_TEMP/nexchess-src"
+            --pattern 'NEXCHESS-Android-Source.zip.part*' \
+            --dir "$RUNNER_TEMP/nexchess-src/parts"
+
+          cd "$RUNNER_TEMP/nexchess-src/parts"
+
+          for part in 00 01 02 03; do
+            test -s "NEXCHESS-Android-Source.zip.part${part}" || {
+              echo "ERROR: Missing ZIP part ${part}"
+              exit 1
+            }
+          done
+
+          cat \
+            NEXCHESS-Android-Source.zip.part00 \
+            NEXCHESS-Android-Source.zip.part01 \
+            NEXCHESS-Android-Source.zip.part02 \
+            NEXCHESS-Android-Source.zip.part03 \
+            > "$RUNNER_TEMP/nexchess-src/NEXCHESS-Android-Source.zip"
 
           ZIP="$RUNNER_TEMP/nexchess-src/NEXCHESS-Android-Source.zip"
 
-          test -s "$ZIP"
           unzip -t "$ZIP"
           unzip -oq "$ZIP" -d "$RUNNER_TEMP/nexchess-src"
 
           PROJECT_DIR="$RUNNER_TEMP/nexchess-src/NEXCHESS-Repository/android-apk"
 
-          test -f "$PROJECT_DIR/settings.gradle"
-          test -f "$PROJECT_DIR/app/build.gradle"
+          test -f "$PROJECT_DIR/settings.gradle" || {
+            echo "ERROR: settings.gradle missing at expected path"
+            find "$RUNNER_TEMP/nexchess-src" -maxdepth 4 -name settings.gradle -print
+            exit 1
+          }
+
+          test -f "$PROJECT_DIR/app/build.gradle" || {
+            echo "ERROR: app/build.gradle missing"
+            exit 1
+          }
 
           echo "project_dir=$PROJECT_DIR" >> "$GITHUB_OUTPUT"
 
@@ -56,10 +78,15 @@ jobs:
           PROJECT_DIR: ${{ steps.source.outputs.project_dir }}
         run: |
           set -euo pipefail
-          test -n "${KEYSTORE_BASE64:-}"
+          test -n "${KEYSTORE_BASE64:-}" || {
+            echo "ERROR: NEXCHESS_KEYSTORE_BASE64 is empty"
+            exit 1
+          }
+
           KEYSTORE="$PROJECT_DIR/app/nadiel-release.keystore"
           printf '%s' "$KEYSTORE_BASE64" | base64 --decode > "$KEYSTORE"
           test -s "$KEYSTORE"
+          echo "Original signing keystore restored."
 
       - name: Set up Java 17
         uses: actions/setup-java@v4
@@ -73,14 +100,20 @@ jobs:
           set -euo pipefail
           SDK="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
           SDKMANAGER="$(find "$SDK/cmdline-tools" -type f -name sdkmanager -print -quit)"
-          test -n "$SDKMANAGER"
+          test -n "$SDKMANAGER" || {
+            echo "ERROR: sdkmanager not found"
+            exit 1
+          }
+
           yes | "$SDKMANAGER" --licenses >/dev/null || true
+
           "$SDKMANAGER" --install \
             'platform-tools' \
             'platforms;android-34' \
             'build-tools;34.0.0' \
             'cmake;3.22.1' \
             'ndk;26.1.10909125'
+
           echo "ANDROID_HOME=$SDK" >> "$GITHUB_ENV"
           echo "ANDROID_SDK_ROOT=$SDK" >> "$GITHUB_ENV"
           echo "$SDK/platform-tools" >> "$GITHUB_PATH"
@@ -99,32 +132,47 @@ jobs:
         run: |
           set -euo pipefail
           KEYSTORE="$PROJECT_DIR/app/nadiel-release.keystore"
-          test -n "${STORE_PASSWORD:-}"
-          test -n "${KEY_PASSWORD:-}"
+
+          test -n "${STORE_PASSWORD:-}" || {
+            echo "ERROR: NEXCHESS_STORE_PASSWORD is empty"
+            exit 1
+          }
+          test -n "${KEY_PASSWORD:-}" || {
+            echo "ERROR: NEXCHESS_KEY_PASSWORD is empty"
+            exit 1
+          }
+
           keytool -list \
             -keystore "$KEYSTORE" \
             -storepass:env STORE_PASSWORD \
             -alias nadiel
+
           keytool -certreq \
             -keystore "$KEYSTORE" \
             -storepass:env STORE_PASSWORD \
             -keypass:env KEY_PASSWORD \
             -alias nadiel \
             -file "$RUNNER_TEMP/nexchess-check.csr"
+
           rm -f "$RUNNER_TEMP/nexchess-check.csr"
+          echo "Original keystore and private key validated."
 
       - name: Build release APK
         shell: bash
         env:
           PROJECT_DIR: ${{ steps.source.outputs.project_dir }}
-          NEXCHESS_STORE_PASSWORD: ${{ secrets.NEXCHESS_STORE_PASSWORD }}
-          NEXCHESS_KEY_PASSWORD: ${{ secrets.NEXCHESS_KEY_PASSWORD }}
         run: |
           set -euo pipefail
           cd "$PROJECT_DIR"
+
           gradle --no-daemon --stacktrace :app:assembleRelease
+
           APK='app/build/outputs/apk/release/app-release.apk'
-          test -s "$APK"
+          test -s "$APK" || {
+            echo "ERROR: release APK not produced"
+            exit 1
+          }
+
           mkdir -p "$GITHUB_WORKSPACE/out"
           cp "$APK" "$GITHUB_WORKSPACE/out/NEXCHESS-Android-release.apk"
 
@@ -133,10 +181,13 @@ jobs:
         run: |
           set -euo pipefail
           SDK="${ANDROID_HOME:-${ANDROID_SDK_ROOT}}"
+
           APKSIGNER="$(find "$SDK/build-tools" -type f -name apksigner -print | sort -V | tail -n1)"
           AAPT="$(find "$SDK/build-tools" -type f -name aapt -print | sort -V | tail -n1)"
+
           test -x "$APKSIGNER"
           "$APKSIGNER" verify --verbose --print-certs out/NEXCHESS-Android-release.apk
+
           if [[ -n "$AAPT" ]]; then
             "$AAPT" dump badging out/NEXCHESS-Android-release.apk | head -n 5
           fi
