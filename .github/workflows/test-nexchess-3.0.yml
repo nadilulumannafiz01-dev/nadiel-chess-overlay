@@ -45,13 +45,25 @@ jobs:
         run: |
           sed -i 's/versionName "2.2.7"/versionName "3.0"/' \
             "$PROJECT_DIR/app/build.gradle"
+          grep 'versionName' "$PROJECT_DIR/app/build.gradle"
 
-      - name: Setup Android SDK
-        uses: android-actions/setup-android@v3
-
-      - name: Install SDK components
+      - name: Install Android SDK components
+        shell: bash
         run: |
-          sdkmanager "platforms;android-34" \
+          echo "ANDROID_HOME=$ANDROID_HOME"
+
+          if [ -x "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" ]; then
+            SDKMANAGER="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          else
+            SDKMANAGER="$(find "$ANDROID_HOME/cmdline-tools" -type f -name sdkmanager | sort -V | tail -n 1)"
+          fi
+
+          test -n "$SDKMANAGER"
+
+          yes | "$SDKMANAGER" --licenses >/dev/null || true
+
+          "$SDKMANAGER" --install \
+            "platforms;android-34" \
             "build-tools;34.0.0" \
             "cmake;3.22.1" \
             "ndk;26.1.10909125"
@@ -72,10 +84,14 @@ jobs:
       - name: Verify APK
         run: |
           APK="$PROJECT_DIR/app/build/outputs/apk/release/app-release.apk"
+
           test -f "$APK"
+
           "$ANDROID_HOME/build-tools/34.0.0/apksigner" verify \
             --verbose --print-certs "$APK"
+
           mkdir -p out
+
           cp "$APK" out/NEXCHESS-3.0-TEST-17DEC.apk
 
       - name: Upload APK
