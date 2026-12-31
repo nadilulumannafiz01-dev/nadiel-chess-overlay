@@ -1,0 +1,86 @@
+
+name: Test NEXCHESS 3.0 - Keystore 17 December
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Verify December 17 keystore
+        run: |
+          test -f nexchess.jks
+          keytool -list -v \
+            -keystore nexchess.jks \
+            -storepass android \
+            -alias nadiel
+
+      - name: Extract Android source
+        run: |
+          mkdir -p "$RUNNER_TEMP/nexchess-src"
+          unzip -q NEXCHESS-Android-Source.zip \
+            -d "$RUNNER_TEMP/nexchess-src"
+          echo "PROJECT_DIR=$RUNNER_TEMP/nexchess-src/NEXCHESS-Repository/android-apk" >> "$GITHUB_ENV"
+
+      - name: Install December 17 keystore
+        run: |
+          mkdir -p "$PROJECT_DIR/app"
+          cp nexchess.jks "$PROJECT_DIR/app/nadiel-release.keystore"
+
+      - name: Set version 3.0
+        run: |
+          sed -i 's/versionName "2.2.7"/versionName "3.0"/' \
+            "$PROJECT_DIR/app/build.gradle"
+
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install SDK components
+        run: |
+          sdkmanager "platforms;android-34" \
+            "build-tools;34.0.0" \
+            "cmake;3.22.1" \
+            "ndk;26.1.10909125"
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.7'
+
+      - name: Build NexChess 3.0
+        working-directory: ${{ env.PROJECT_DIR }}
+        env:
+          NEXCHESS_STORE_PASSWORD: android
+          NEXCHESS_KEY_PASSWORD: android
+        run: |
+          gradle --no-daemon --stacktrace :app:assembleRelease
+
+      - name: Verify APK
+        run: |
+          APK="$PROJECT_DIR/app/build/outputs/apk/release/app-release.apk"
+          test -f "$APK"
+          "$ANDROID_HOME/build-tools/34.0.0/apksigner" verify \
+            --verbose --print-certs "$APK"
+          mkdir -p out
+          cp "$APK" out/NEXCHESS-3.0-TEST-17DEC.apk
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: NEXCHESS-3.0-TEST-17DEC
+          path: out/NEXCHESS-3.0-TEST-17DEC.apk
+          retention-days: 7
